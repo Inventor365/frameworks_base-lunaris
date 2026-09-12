@@ -377,6 +377,7 @@ final class UiModeManagerService extends SystemService {
             synchronized (mLock) {
                 if (mNightMode.get() == UiModeManager.MODE_NIGHT_AUTO && mSystemReady) {
                     if (shouldApplyAutomaticChangesImmediately()) {
+                        unregisterDeviceInactiveListenerLocked();
                         updateLocked(0, 0);
                     } else {
                         registerDeviceInactiveListenerLocked();
@@ -788,6 +789,7 @@ final class UiModeManagerService extends SystemService {
         if (mNightMode.get() != MODE_NIGHT_CUSTOM
                 || mNightModeCustomType != MODE_NIGHT_CUSTOM_TYPE_SCHEDULE) return;
         if (shouldApplyAutomaticChangesImmediately()) {
+            unregisterDeviceInactiveListenerLocked();
             updateLocked(0, 0);
         } else {
             registerDeviceInactiveListenerLocked();
@@ -2262,9 +2264,7 @@ final class UiModeManagerService extends SystemService {
     }
 
     private boolean shouldApplyAutomaticChangesImmediately() {
-        return mCar || !mPowerManager.isInteractive()
-                || mNightModeCustomType == MODE_NIGHT_CUSTOM_TYPE_BEDTIME
-                || mDreamManagerInternal.isDreaming();
+        return true;
     }
 
     private void scheduleNextCustomTimeListener() {
