@@ -7377,10 +7377,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             // until the runnable actually executes.
             mScreenLockTimeout.setLockOptions(options);
         }
-        mHandler.post(mScreenLockTimeout);
+        // Mark the lock pending before the runnable can run: posting first let
+        // the handler run ScreenLockTimeout (which clears the flag) before this
+        // thread set it, leaving mLockNowPending stuck at true. Every later
+        // updateLockScreenTimeout() then bailed out ("lockNow pending, ignore
+        // updating lockscreen timeout", ~0.5/s in PowerLab captures), so the
+        // lock-after-timeout was never re-armed.
         synchronized (mScreenLockTimeout) {
             mLockNowPending = true;
         }
+        mHandler.post(mScreenLockTimeout);
     }
 
     // TODO (b/113840485): Move this logic to DisplayPolicy when lockscreen supports multi-display.
