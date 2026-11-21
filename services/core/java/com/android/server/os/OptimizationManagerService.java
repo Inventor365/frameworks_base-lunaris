@@ -55,6 +55,38 @@ public final class OptimizationManagerService extends SystemService {
         }
         publishBinderService(Context.OPTIMIZATION_SERVICE, binder);
     }
+
+    // Set once the speed -> speed-profile repair of system apps has run on this device.
+    private static final String REPAIR_DONE_SETTING = "lunaris_optimizer_system_filter_repaired";
+    private static final long REPAIR_DELAY_MS = 5 * 60 * 1000L;
+
+    @Override public void onBootPhase(int phase) {
+        if (phase != PHASE_BOOT_COMPLETED) return;
+        worker.postDelayed(this::repairSystemFullCompiles, REPAIR_DELAY_MS);
+    }
+
+    /** One pass per device, after boot settles; see ArtOptimizationBackend.SYSTEM_FILTER. */
+    private void repairSystemFullCompiles() {
+        android.content.ContentResolver resolver = getContext().getContentResolver();
+        if (android.provider.Settings.Global.getInt(resolver, REPAIR_DONE_SETTING, 0) != 0) return;
+        synchronized (lock) {
+            if (busy || (perAppDexopt != null && perAppDexopt.active())) {
+                worker.postDelayed(this::repairSystemFullCompiles, REPAIR_DELAY_MS);
+                return;
+            }
+            busy = true;
+        }
+        try {
+            int repaired = new ArtOptimizationBackend(getContext())
+                    .repairSystemFullCompiles(new CancellationSignal());
+            android.provider.Settings.Global.putInt(resolver, REPAIR_DONE_SETTING, 1);
+            Slog.i(TAG, "System app compiler filter repair done: " + repaired + " package(s)");
+        } catch (RuntimeException e) {
+            Slog.w(TAG, "System app compiler filter repair failed; retrying next boot", e);
+        } finally {
+            synchronized (lock) { busy = false; }
+        }
+    }
     private void enforcePermission() {
         getContext().enforceCallingPermission(
             "android.permission.MANAGE_DEVICE_OPTIMIZATION", "Device maintenance is privileged");
