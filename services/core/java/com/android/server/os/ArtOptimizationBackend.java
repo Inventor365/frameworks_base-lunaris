@@ -26,6 +26,17 @@ import java.util.LinkedHashSet;
 import java.util.function.Consumer;
 
 final class ArtOptimizationBackend {
+    /**
+     * System apps (SystemUI, the launcher, keyboards, GMS...) always get speed-profile.
+     * "speed" ignores the app's profile and, being not profile-guided, makes ART skip the
+     * app image (Dexopter: generateAppImage = isProfileGuidedFilter && ...), so SystemUI
+     * and the launcher load and initialise classes on the UI thread during the lock screen,
+     * AOD, shade and app transitions. ART's nightly bg-dexopt treats "speed" as better than
+     * speed-profile and never compiles it back, so the jank lasted until the next OTA.
+     * "adaptive" handed "speed" to any app used an hour a week and "verify" to apps without
+     * foreground time, which is every one of these components.
+     */
+    static final String SYSTEM_FILTER = "speed-profile";
     private final Context context;
     ArtOptimizationBackend(Context context) { this.context = context; }
 
@@ -137,6 +148,60 @@ final class ArtOptimizationBackend {
     private static String limited(String value) {
         return value == null ? "" : value.substring(0, Math.min(2000, value.length()));
     }
+
+    static boolean isSystemApp(ApplicationInfo info) {
+        return info != null && (info.flags
+                & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+    }
+
+    /**
+     * Undoes earlier full ("speed") compiles of system apps by this engine or pm compile:
+     * an app still on its /system image gets its /data artifacts deleted (profiles kept), so its preopted
+     * speed-profile code and app image are used again; an updated system app is recompiled
+     * to speed-profile from its own profile at background priority. Returns how many
+     * packages were repaired.
+     */
+    int repairSystemFullCompiles(CancellationSignal cancel) {
+        ArtManagerLocal art = LocalManagerRegistry.getManager(ArtManagerLocal.class);
+        PackageManagerLocal pm = LocalManagerRegistry.getManager(PackageManagerLocal.class);
+        if (art == null || pm == null) throw new UnsupportedOperationException("ART Service is not ready");
+        int repaired = 0;
+        for (PackageInfo pkg : context.getPackageManager().getInstalledPackages(0)) {
+            cancel.throwIfCanceled();
+            ApplicationInfo info = pkg.applicationInfo;
+            if (!isSystemApp(info) || (info.flags & ApplicationInfo.FLAG_HAS_CODE) == 0
+                    || "android".equals(pkg.packageName)) continue;
+            try (PackageManagerLocal.FilteredSnapshot snapshot = pm.withFilteredSnapshot()) {
+                boolean full = false;
+                for (com.android.server.art.model.DexoptStatus.DexContainerFileDexoptStatus file
+                        : art.getDexoptStatus(snapshot, pkg.packageName)
+                                .getDexContainerFileDexoptStatuses()) {
+                    if ("speed".equals(file.getCompilerFilter())
+                            && "cmdline".equals(file.getCompilationReason())) {
+                        full = true;
+                        break;
+                    }
+                }
+                if (!full) continue;
+                if ((info.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0) {
+                    // Only /data artifacts go; profiles stay for bg-dexopt.
+                    art.deleteDexoptArtifacts(snapshot, pkg.packageName);
+                } else {
+                    DexoptParams params = new DexoptParams.Builder("bg-dexopt")
+                            .setCompilerFilter(SYSTEM_FILTER)
+                            .setFlags(com.android.server.art.model.ArtFlags.FLAG_FORCE,
+                                    com.android.server.art.model.ArtFlags.FLAG_FORCE)
+                            .build();
+                    art.dexoptPackage(snapshot, pkg.packageName, params, cancel);
+                }
+                repaired++;
+                Slog.i("OptimizationManager", "Restored speed-profile for " + pkg.packageName);
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                Slog.w("OptimizationManager", "Could not restore " + pkg.packageName, e);
+            }
+        }
+        return repaired;
+    }
     OptimizationResult compile(String filter, CancellationSignal cancel, Consumer<String> progress, Consumer<android.os.Bundle> packageProgress) {
         ArtManagerLocal art = LocalManagerRegistry.getManager(ArtManagerLocal.class);
         PackageManagerLocal pm = LocalManagerRegistry.getManager(PackageManagerLocal.class);
@@ -161,9 +226,10 @@ final class ArtOptimizationBackend {
         for (PackageInfo pkg : packages) {
             cancel.throwIfCanceled();
             android.app.usage.UsageStats stats = usage.get(pkg.packageName);
-            String selected = "adaptive".equals(filter)
+            String requested = "adaptive".equals(filter)
                     ? UsageDexoptPolicy.select(stats != null, stats == null ? 0 : stats.getTotalTimeInForeground(),
                             stats == null ? 0 : stats.getLastTimeUsed(), now) : filter;
+            String selected = isSystemApp(pkg.applicationInfo) ? SYSTEM_FILTER : requested;
             DexoptParams params = new DexoptParams.Builder("cmdline").setCompilerFilter(selected).build();
             if ("speed".equals(selected)) {
                 OptimizationActions.enforceFullCompilationPower(context);
