@@ -404,6 +404,51 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
         return !canAccessHiddenPackages(snapshot, callingUid, callingSetting);
     }
 
+    public static boolean shouldHideUidPermissions(@NonNull PackageDataSnapshot snapshot,
+            int callingUid, int targetUid) {
+        if (callingUid == targetUid || !(snapshot instanceof Computer)) {
+            return false;
+        }
+        final int callingAppId = UserHandle.getAppId(callingUid);
+        if (callingAppId < Process.FIRST_APPLICATION_UID) {
+            return false;
+        }
+        final int targetAppId = UserHandle.getAppId(targetUid);
+        if (targetAppId < Process.FIRST_APPLICATION_UID) {
+            return false;
+        }
+        final Computer computer = (Computer) snapshot;
+        final Pair<PackageStateInternal, SharedUserApi> callingPair =
+                computer.getPackageOrSharedUser(callingAppId);
+        final Object callingSetting = callingPair == null ? null
+                : (callingPair.first != null ? callingPair.first : callingPair.second);
+        if (canAccessHiddenPackages(computer, callingUid, callingSetting)) {
+            return false;
+        }
+        final Pair<PackageStateInternal, SharedUserApi> targetPair =
+                computer.getPackageOrSharedUser(targetAppId);
+        if (targetPair == null) {
+            return false;
+        }
+        if (targetPair.first != null) {
+            return isHiddenPackage(targetPair.first.getPackageName());
+        }
+        if (targetPair.second != null) {
+            final ArraySet<? extends PackageStateInternal> pkgs =
+                    targetPair.second.getPackageStates();
+            if (pkgs.isEmpty()) {
+                return false;
+            }
+            for (int i = pkgs.size() - 1; i >= 0; i--) {
+                if (!isHiddenPackage(pkgs.valueAt(i).getPackageName())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
     private static boolean canAccessHiddenPackages(@NonNull Computer snapshot, int callingUid,
             @Nullable Object callingSetting) {
         final int callingAppId = UserHandle.getAppId(callingUid);
