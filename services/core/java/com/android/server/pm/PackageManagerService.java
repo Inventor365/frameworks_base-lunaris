@@ -6711,6 +6711,8 @@ public class PackageManagerService implements PackageSender, TestUtilityService 
         @Override
         public boolean onTransact(int code, Parcel data, Parcel reply, int flags)
                 throws RemoteException {
+            final boolean prevRemote = sInRemoteTransact.get();
+            sInRemoteTransact.set(Boolean.TRUE);
             try {
                 return super.onTransact(code, data, reply, flags);
             } catch (RuntimeException e) {
@@ -6719,6 +6721,8 @@ public class PackageManagerService implements PackageSender, TestUtilityService 
                     Slog.wtf(TAG, "Package Manager Unexpected Exception", e);
                 }
                 throw e;
+            } finally {
+                sInRemoteTransact.set(prevRemote);
             }
         }
 
