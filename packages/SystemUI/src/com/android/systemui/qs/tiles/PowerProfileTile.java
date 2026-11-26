@@ -1,29 +1,15 @@
 /*
  * Copyright (C) 2026 The LineageOS Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *      http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 package com.android.systemui.qs.tiles;
 
-import android.content.BroadcastReceiver;
-import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.database.ContentObserver;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
 import android.service.quicksettings.Tile;
 
 import androidx.annotation.Nullable;
@@ -43,43 +29,33 @@ import com.android.systemui.qs.QSHost;
 import com.android.systemui.qs.QsEventLogger;
 import com.android.systemui.qs.logging.QSLogger;
 import com.android.systemui.qs.tileimpl.QSTileImpl;
+import com.android.systemui.qs.tiles.yuki.PartsContract;
+import com.android.systemui.qs.tiles.yuki.PowerProfilePanelDelegate;
+import com.android.systemui.qs.tiles.yuki.PowerProfileTileText;
 import com.android.systemui.res.R;
-import com.android.systemui.statusbar.phone.KeyguardDismissUtil;
+import com.android.systemui.shade.domain.interactor.ShadeDialogContextInteractor;
+import com.android.systemui.statusbar.phone.SystemUIDialog;
 import com.android.systemui.statusbar.policy.KeyguardStateController;
-
-import org.lineageos.settings.power.PowerProfileDialog;
-import org.lineageos.settings.power.PowerProfileUtils;
-import org.lineageos.settings.power.PowerProfileUtils.PowerProfile;
 
 import javax.inject.Inject;
 
+/**
+ * Power profile. The device's Parts app owns the profile (PartsContract); this tile shows it and
+ * opens a panel that asks Parts for changes. Exists only where Parts provides Power profile.
+ */
 public class PowerProfileTile extends QSTileImpl<QSTile.State> {
 
     public static final String TILE_SPEC = "power_profile";
     private static final String INTERACTION_JANK_TAG = "power_profile";
 
-    private static final Intent SETTINGS_INTENT = new Intent()
-            .setClassName("org.lineageos.settings", "org.lineageos.settings.power.PowerProfileActivity");
-
     private final DialogTransitionAnimator mDialogTransitionAnimator;
-    private final KeyguardDismissUtil mKeyguardDismissUtil;
-    private final KeyguardStateController mKeyguardStateController;
-
+    private final KeyguardStateController mKeyguard;
+    private final SystemUIDialog.Factory mDialogFactory;
+    private final ShadeDialogContextInteractor mShadeDialogContext;
+    private final ContentObserver mObserver;
+    private SystemUIDialog mDialog;
+    private int mLastProfile = Integer.MIN_VALUE;
     private boolean mListening;
-
-    private final BroadcastReceiver mReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            refreshState();
-        }
-    };
-
-    private final ContentObserver mProfileObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
-        @Override
-        public void onChange(boolean selfChange) {
-            refreshState();
-        }
-    };
 
     @Inject
     public PowerProfileTile(
@@ -93,14 +69,26 @@ public class PowerProfileTile extends QSTileImpl<QSTile.State> {
             ActivityStarter activityStarter,
             QSLogger qsLogger,
             DialogTransitionAnimator dialogTransitionAnimator,
-            KeyguardDismissUtil keyguardDismissUtil,
-            KeyguardStateController keyguardStateController
-    ) {
+            KeyguardStateController keyguardStateController,
+            SystemUIDialog.Factory dialogFactory,
+            ShadeDialogContextInteractor shadeDialogContextInteractor) {
         super(host, uiEventLogger, backgroundLooper, mainHandler, falsingManager,
                 metricsLogger, statusBarStateController, activityStarter, qsLogger);
         mDialogTransitionAnimator = dialogTransitionAnimator;
-        mKeyguardDismissUtil = keyguardDismissUtil;
-        mKeyguardStateController = keyguardStateController;
+        mKeyguard = keyguardStateController;
+        mDialogFactory = dialogFactory;
+        mShadeDialogContext = shadeDialogContextInteractor;
+        mObserver = new ContentObserver(mHandler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                refreshState();
+            }
+        };
+    }
+
+    @Override
+    public boolean isAvailable() {
+        return PartsContract.isAvailable(mContext);
     }
 
     @Override
@@ -110,52 +98,68 @@ public class PowerProfileTile extends QSTileImpl<QSTile.State> {
 
     @Override
     public CharSequence getTileLabel() {
-        return mContext.getString(R.string.powerprofile_title);
+        return mContext.getString(R.string.yuki_power_title);
     }
 
     @Override
     public Intent getLongClickIntent() {
-        return SETTINGS_INTENT;
+        return new Intent().setComponent(PartsContract.POWER_SETTINGS);
     }
 
     @Override
     protected void handleClick(@Nullable Expandable expandable) {
-        if (!PowerProfileUtils.isPowerEnabled(mContext)) {
+        if (!PartsContract.isPowerEnabled(mContext)) {
+            // Nothing to pick while it is off: the switch lives in Settings.
+            mActivityStarter.postStartActivityDismissingKeyguard(getLongClickIntent(), 0);
             return;
         }
+        mUiHandler.post(() -> showPanel(expandable));
+    }
 
-        mUiHandler.post(() -> mKeyguardDismissUtil.executeWhenUnlocked(() -> {
-            PowerProfileDialog dialog = new PowerProfileDialog(mContext);
-            if (expandable != null && !mKeyguardStateController.isShowing()) {
-                DialogTransitionAnimator.Controller controller = expandable.dialogTransitionController(
-                        new DialogCuj(InteractionJankMonitor.CUJ_SHADE_DIALOG_OPEN, INTERACTION_JANK_TAG));
-                if (controller != null) {
-                    mDialogTransitionAnimator.show(dialog, controller);
-                } else {
-                    dialog.show();
-                }
-            } else {
-                dialog.show();
+    private void showPanel(@Nullable Expandable expandable) {
+        if (mDialog != null && mDialog.isShowing()) return;
+        PowerProfilePanelDelegate delegate = new PowerProfilePanelDelegate(
+                mShadeDialogContext.getContext(), mDialogFactory, mActivityStarter, mKeyguard,
+                mDialogTransitionAnimator, mUiHandler);
+        mDialog = delegate.createDialog();
+        if (expandable != null && !mKeyguard.isShowing()) {
+            DialogTransitionAnimator.Controller controller = expandable.dialogTransitionController(
+                    new DialogCuj(InteractionJankMonitor.CUJ_SHADE_DIALOG_OPEN,
+                            INTERACTION_JANK_TAG));
+            if (controller != null) {
+                mDialogTransitionAnimator.show(mDialog, controller);
+                return;
             }
-            return false;
-        }, false /* requiresShadeOpen */, true /* afterKeyguardDone */));
+        }
+        mDialog.show();
     }
 
     @Override
     protected void handleUpdateState(QSTile.State state, Object arg) {
-        if (!PowerProfileUtils.isPowerEnabled(mContext)) {
+        state.label = mContext.getString(R.string.yuki_power_title);
+        if (!PartsContract.isPowerEnabled(mContext)) {
             state.state = Tile.STATE_UNAVAILABLE;
-            state.label = mContext.getString(R.string.powerprofile_title);
-            state.secondaryLabel = mContext.getString(R.string.power_tile_disabled_subtitle);
-            state.icon = ResourceIcon.get(R.drawable.ic_power_default);
+            state.secondaryLabel = mContext.getString(R.string.yuki_power_off);
+            state.icon = ResourceIcon.get(R.drawable.ic_yuki_profile_balanced);
+            state.contentDescription = state.label;
+            state.stateDescription = state.secondaryLabel;
+            mLastProfile = Integer.MIN_VALUE;
             return;
         }
-
-        PowerProfile current = PowerProfileUtils.getCurrentProfile(mContext);
+        int profile = PartsContract.getProfile(mContext);
         state.state = Tile.STATE_ACTIVE;
-        state.label = mContext.getString(R.string.powerprofile_title);
-        state.secondaryLabel = mContext.getString(current.getNameResId());
-        state.icon = ResourceIcon.get(current.getIconResId());
+        state.secondaryLabel = PowerProfileTileText.subtitle(mContext, profile,
+                PartsContract.getAutoState(mContext), false);
+        // The sparkle turns in when Auto takes over; otherwise the profile's own icon.
+        boolean animate = profile == PartsContract.PROFILE_AUTO
+                && mLastProfile != Integer.MIN_VALUE && mLastProfile != profile;
+        state.icon = animate
+                ? new AnimationIcon(R.drawable.ic_yuki_profile_auto_anim,
+                        R.drawable.ic_yuki_profile_auto)
+                : ResourceIcon.get(PowerProfileTileText.icon(profile));
+        state.contentDescription = state.label;
+        state.stateDescription = state.secondaryLabel;
+        mLastProfile = profile;
     }
 
     @Override
@@ -164,25 +168,19 @@ public class PowerProfileTile extends QSTileImpl<QSTile.State> {
         if (mListening == listening) return;
         mListening = listening;
         if (listening) {
-            IntentFilter filter = new IntentFilter(PowerProfileUtils.ACTION_PROFILE_CHANGED);
-            mContext.registerReceiver(mReceiver, filter, Context.RECEIVER_EXPORTED);
-            try {
-                mContext.getContentResolver().registerContentObserver(
-                        Settings.System.getUriFor(PowerProfileUtils.POWER_PROFILE_SETTING),
-                        false,
-                        mProfileObserver);
-            } catch (Exception ignored) {
-            }
+            PartsContract.observePower(mContext.getContentResolver(), mObserver);
             refreshState();
         } else {
-            try {
-                mContext.unregisterReceiver(mReceiver);
-            } catch (Exception ignored) {
-            }
-            try {
-                mContext.getContentResolver().unregisterContentObserver(mProfileObserver);
-            } catch (Exception ignored) {
-            }
+            mContext.getContentResolver().unregisterContentObserver(mObserver);
+        }
+    }
+
+    @Override
+    protected void handleDestroy() {
+        super.handleDestroy();
+        if (mListening) {
+            mContext.getContentResolver().unregisterContentObserver(mObserver);
+            mListening = false;
         }
     }
 }
