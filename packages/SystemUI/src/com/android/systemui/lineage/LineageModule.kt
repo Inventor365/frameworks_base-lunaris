@@ -25,6 +25,7 @@ import com.android.systemui.qs.tiles.AODTile
 import com.android.systemui.qs.tiles.AutoBrightnessTile
 import com.android.systemui.qs.tiles.CPUInfoTile
 import com.android.systemui.qs.tiles.CaffeineTile
+import com.android.systemui.qs.tiles.ChargingTile
 import com.android.systemui.qs.tiles.CompassTile
 import com.android.systemui.qs.tiles.DataSwitchTile
 import com.android.systemui.qs.tiles.DnsTile
@@ -149,6 +150,12 @@ interface LineageModule {
     @IntoMap
     @StringKey(PreferredNetworkTile.TILE_SPEC)
     fun bindPreferredNetworkTile(preferredNetworkTile: PreferredNetworkTile): QSTileImpl<*>
+
+    /** Inject ChargingTile into tileMap in QSModule */
+    @Binds
+    @IntoMap
+    @StringKey(ChargingTile.TILE_SPEC)
+    fun bindChargingTile(chargingTile: ChargingTile): QSTileImpl<*>
 
     /** Inject PowerProfileTile into tileMap in QSModule */
     @Binds
@@ -480,8 +487,23 @@ interface LineageModule {
                 tileSpec = TileSpec.create(PowerProfileTile.TILE_SPEC),
                 uiConfig =
                     QSTileUIConfig.Resource(
-                        iconRes = R.drawable.ic_power_default,
-                        labelRes = R.string.powerprofile_title
+                        iconRes = R.drawable.ic_yuki_profile_auto,
+                        labelRes = R.string.yuki_power_title,
+                    ),
+                instanceId = uiEventLogger.getNewInstanceId(),
+                category = TileCategory.UTILITIES,
+            )
+
+        @Provides
+        @IntoMap
+        @StringKey(ChargingTile.TILE_SPEC)
+        fun provideChargingTileConfig(uiEventLogger: QsEventLogger): QSTileConfig =
+            QSTileConfig(
+                tileSpec = TileSpec.create(ChargingTile.TILE_SPEC),
+                uiConfig =
+                    QSTileUIConfig.Resource(
+                        iconRes = R.drawable.ic_yuki_charging_fast,
+                        labelRes = R.string.yuki_charging_title,
                     ),
                 instanceId = uiEventLogger.getNewInstanceId(),
                 category = TileCategory.UTILITIES,
