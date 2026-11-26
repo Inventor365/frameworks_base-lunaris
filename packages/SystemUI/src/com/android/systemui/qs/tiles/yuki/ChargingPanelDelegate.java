@@ -97,7 +97,7 @@ public final class ChargingPanelDelegate implements SystemUIDialog.Delegate {
         mDialog = dialog;
         Context c = dialog.getContext();
         View root = LayoutInflater.from(c).inflate(R.layout.qs_yuki_charging_panel, null);
-        root.setAccessibilityPaneTitle(c.getString(R.string.yuki_charging_title));
+        root.setAccessibilityPaneTitle(c.getString(R.string.yuki_charging_panel_title));
         dialog.setContentView(root);
 
         mSubtitle = root.findViewById(R.id.yuki_panel_subtitle);
@@ -223,7 +223,9 @@ public final class ChargingPanelDelegate implements SystemUIDialog.Delegate {
         String mode = PartsContract.getChargingMode(mContext);
         if (!mode.equals(mShownMode)) selectMode(mode, animate);
         mNight.setChecked(PartsContract.isNightCharging(mContext));
-        mNight.setSummary(PartsContract.getCareLine(mContext));
+        // The switch already says off; the care line only adds something while it is on.
+        mNight.setSummary(PartsContract.isNightCharging(mContext)
+                ? PartsContract.getCareLine(mContext) : null);
         bindLive();
     }
 

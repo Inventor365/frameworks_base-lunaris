@@ -456,12 +456,15 @@
     <string name="yuki_auto_normal">everyday use</string>
     <string name="yuki_auto_idle">screen off</string>
     <string name="yuki_auto_idle_audio">screen off with audio</string>
-    <string name="yuki_charging_title">Charging</string>
+    <string name="yuki_charging_title">Yuki Charging</string>
+    <string name="yuki_charging_panel_title">Yuki Charging Service</string>
     <string name="yuki_charging_slow">Slow</string>
     <string name="yuki_charging_fast">Fast</string>
     <string name="yuki_charging_superfast">Superfast</string>
     <string name="yuki_charging_live"><xliff:g id="level" example="68">%1$d</xliff:g>%% · <xliff:g id="watts" example="27.4">%2$.1f</xliff:g> W</string>
     <string name="yuki_charging_live_full_in"><xliff:g id="level" example="68">%1$d</xliff:g>%% · <xliff:g id="watts" example="27.4">%2$.1f</xliff:g> W · full in about <xliff:g id="time" example="35 min">%3$s</xliff:g></string>
+    <string name="yuki_charging_live_usb"><xliff:g id="level" example="68">%1$d</xliff:g>%% · <xliff:g id="watts" example="2.4">%2$.1f</xliff:g> W · USB port</string>
+    <string name="yuki_charging_usb_port">USB port</string>
     <string name="yuki_charging_on_battery"><xliff:g id="level" example="68">%1$d</xliff:g>%% · On battery</string>
     <string name="yuki_charging_bypass_line"><xliff:g id="level" example="68">%1$d</xliff:g>%% · Charger powers the phone</string>
     <string name="yuki_charging_full"><xliff:g id="level" example="100">%1$d</xliff:g>%% · Charged</string>
