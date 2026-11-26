@@ -43,7 +43,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:accessibilityHeading="true"
-                android:text="@string/yuki_charging_title"
+                android:text="@string/yuki_charging_panel_title"
                 android:textAppearance="@style/TextAppearance.Dialog.Title" />
 
             <TextView

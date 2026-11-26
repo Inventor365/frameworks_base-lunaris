@@ -31,6 +31,7 @@ final class ChargingTileText {
         if (!s.plugged) return c.getString(R.string.yuki_charging_on_battery, s.level);
         if (bypass) return c.getString(R.string.yuki_charging_bypass_line, s.level);
         if (s.full) return c.getString(R.string.yuki_charging_full, s.level);
+        if (s.usbPort) return c.getString(R.string.yuki_charging_live_usb, s.level, s.watts);
         if (s.timeToFullMs > 0) {
             return c.getString(R.string.yuki_charging_live_full_in, s.level, s.watts,
                     duration(c, s.timeToFullMs));
@@ -41,7 +42,9 @@ final class ChargingTileText {
     /** The tile's second line: "Fast · 27 W" while charging, the mode otherwise. */
     static String tileLine(Context c, String mode, ChargingStatus s, boolean bypass) {
         if (bypass) return c.getString(R.string.yuki_bypass);
-        String name = c.getString(modeName(mode));
+        // A USB data port caps charging far below any mode: say so instead of the mode.
+        String name = c.getString(s != null && s.usbPort ? R.string.yuki_charging_usb_port
+                : modeName(mode));
         if (s != null && s.charging && s.watts >= 0.5) {
             return c.getString(R.string.yuki_tile_charging_watts, name, s.watts);
         }
