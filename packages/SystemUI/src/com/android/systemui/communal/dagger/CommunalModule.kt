@@ -148,6 +148,13 @@ interface CommunalModule {
         @Provides
         @Named(LAUNCHER_PACKAGE)
         fun provideLauncherPackage(@Main resources: Resources): String {
+            val defaultLauncher = android.os.SystemProperties.getInt("persist.sys.default_launcher", 0)
+            val launcherPackages = resources.getStringArray(
+                com.android.internal.R.array.config_launcherPackages
+            )
+            if (defaultLauncher in launcherPackages.indices) {
+                return launcherPackages[defaultLauncher]
+            }
             return resources.getString(R.string.launcher_overlayable_package)
         }
 

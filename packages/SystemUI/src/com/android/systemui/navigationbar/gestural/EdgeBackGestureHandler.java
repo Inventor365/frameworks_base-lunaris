@@ -560,6 +560,9 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
 
         int defaultLauncher = SystemProperties.getInt("persist.sys.default_launcher", 0);
         String[] launcherComponents = context.getResources().getStringArray(com.android.internal.R.array.config_launcherComponents);
+        if (defaultLauncher < 0 || defaultLauncher >= launcherComponents.length) {
+            defaultLauncher = 0;
+        }
         ComponentName recentsComponentName = ComponentName.unflattenFromString(launcherComponents[defaultLauncher]);
         if (recentsComponentName != null) {
             String recentsPackageName = recentsComponentName.getPackageName();

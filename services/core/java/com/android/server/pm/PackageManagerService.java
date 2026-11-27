@@ -2327,8 +2327,20 @@ public class PackageManagerService implements PackageSender, TestUtilityService 
             mRetailDemoPackage = getRetailDemoPackageName();
             mOverlayConfigSignaturePackage = ensureSystemPackageName(computer,
                     mInjector.getSystemConfig().getOverlayConfigSignaturePackage());
+            final String[] launcherComponents =
+                    mContext.getResources().getStringArray(R.array.config_launcherComponents);
+            final int defaultLauncher =
+                    android.os.SystemProperties.getInt("persist.sys.default_launcher", 0);
+            final String recentsComponent =
+                    (launcherComponents != null && defaultLauncher >= 0
+                            && defaultLauncher < launcherComponents.length)
+                    ? launcherComponents[defaultLauncher]
+                    : mContext.getString(R.string.config_recentsComponentName);
+            final ComponentName recentsCn = ComponentName.unflattenFromString(recentsComponent);
             mRecentsPackage = ensureSystemPackageName(computer,
-                    getPackageFromComponentString(R.string.config_recentsComponentName));
+                    recentsCn != null
+                            ? recentsCn.getPackageName()
+                            : getPackageFromComponentString(R.string.config_recentsComponentName));
             mAmbientContextDetectionPackage = ensureSystemPackageName(computer,
                     getPackageFromComponentString(
                             R.string.config_defaultAmbientContextDetectionService));
