@@ -41,6 +41,13 @@ public class ThemeModule {
     @Provides
     @Named(LAUNCHER_PACKAGE)
     static String provideLauncherPackage(@Main Resources resources) {
+        int defaultLauncher = android.os.SystemProperties.getInt("persist.sys.default_launcher", 0);
+        String[] launcherPackages = resources.getStringArray(
+                com.android.internal.R.array.config_launcherPackages);
+        if (launcherPackages != null && defaultLauncher >= 0
+                && defaultLauncher < launcherPackages.length) {
+            return launcherPackages[defaultLauncher];
+        }
         return resources.getString(R.string.launcher_overlayable_package);
     }
 

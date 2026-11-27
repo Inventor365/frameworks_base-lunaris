@@ -410,7 +410,11 @@ class RecentTasks {
      */
     void loadRecentsComponent(Resources res) {
         int defaultLauncher = android.os.SystemProperties.getInt("persist.sys.default_launcher", 0);
-        final String rawRecentsComponent = res.getStringArray(com.android.internal.R.array.config_launcherComponents)[defaultLauncher];
+        String[] launcherComponents = res.getStringArray(com.android.internal.R.array.config_launcherComponents);
+        if (defaultLauncher < 0 || defaultLauncher >= launcherComponents.length) {
+            defaultLauncher = 0;
+        }
+        final String rawRecentsComponent = launcherComponents[defaultLauncher];
         if (TextUtils.isEmpty(rawRecentsComponent)) {
             return;
         }
