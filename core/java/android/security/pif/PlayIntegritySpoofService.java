@@ -100,6 +100,11 @@ public final class PlayIntegritySpoofService {
     private static volatile boolean sBuildSpoofedInProcess = false;
     private volatile boolean mDebug = false;
 
+    /** Build fields that have a *_FOR_ATTESTATION twin read by KeyMint attestation. */
+    private static final String[] ATTESTATION_ID_KEYS = {
+        "MANUFACTURER", "BRAND", "DEVICE", "PRODUCT", "MODEL"
+    };
+
     private final Map<String, String> mBuildFields = new ConcurrentHashMap<>();
 
     private volatile boolean mConfigLoaded = false;
@@ -185,6 +190,13 @@ public final class PlayIntegritySpoofService {
             deriveFieldsFromFingerprint();
             deriveSecurityPatchAndInitialSdk();
 
+            for (String key : ATTESTATION_ID_KEYS) {
+                String value = mBuildFields.get(key);
+                if (value != null && !value.isEmpty()) {
+                    mBuildFields.put(key + "_FOR_ATTESTATION", value);
+                }
+            }
+
             mLoadFailureLogged = false;
             mConfigLoaded = true;
             Log.i(TAG, "PIF config loaded, fields=" + mBuildFields.size());
@@ -224,22 +236,6 @@ public final class PlayIntegritySpoofService {
         mBuildFields.putIfAbsent("INCREMENTAL", incrementalAndType[0]);
         mBuildFields.putIfAbsent("TYPE", incrementalAndType[1]);
         mBuildFields.putIfAbsent("TAGS", rest[3]);
-        if (mBuildFields.containsKey("BRAND")) {
-            mBuildFields.putIfAbsent("BRAND_FOR_ATTESTATION", mBuildFields.get("BRAND"));
-        }
-        if (mBuildFields.containsKey("DEVICE")) {
-            mBuildFields.putIfAbsent("DEVICE_FOR_ATTESTATION", mBuildFields.get("DEVICE"));
-        }
-        if (mBuildFields.containsKey("PRODUCT")) {
-            mBuildFields.putIfAbsent("PRODUCT_FOR_ATTESTATION", mBuildFields.get("PRODUCT"));
-        }
-        if (mBuildFields.containsKey("MANUFACTURER")) {
-            mBuildFields.putIfAbsent("MANUFACTURER_FOR_ATTESTATION",
-                    mBuildFields.get("MANUFACTURER"));
-        }
-        if (mBuildFields.containsKey("MODEL")) {
-            mBuildFields.putIfAbsent("MODEL_FOR_ATTESTATION", mBuildFields.get("MODEL"));
-        }
     }
 
     /**
@@ -683,7 +679,7 @@ public final class PlayIntegritySpoofService {
             int oldValue = field.getInt(null);
             if (oldValue != targetSdk) {
                 setStaticField(field, targetSdk);
-                Log.d(TAG + "/Java:DG", "[SDK_INT]: " + oldValue + " -> " + targetSdk);
+                Log.d(TAG + "/Java:PS", "[SDK_INT]: " + oldValue + " -> " + targetSdk);
             }
         } catch (Exception e) {
             Log.e(TAG, "Failed to spoof SDK_INT", e);
