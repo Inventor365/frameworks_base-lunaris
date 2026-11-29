@@ -69,6 +69,7 @@ import com.android.server.LocalServices;
 import com.android.server.am.psc.ConnectionRecordInternal;
 import com.android.server.am.psc.ServiceRecordInternal;
 import com.android.server.notification.NotificationManagerInternal;
+import com.android.server.spoof.apphide.AppHidePolicyService;
 import com.android.server.uri.NeededUriGrants;
 import com.android.server.uri.UriPermissionOwner;
 
@@ -1173,6 +1174,13 @@ final class ServiceRecord extends ServiceRecordInternal implements ComponentName
             // TODO(b/431901625): Consider supporting non-isolated native services.
             mIsNativeIsolated = name.getShortClassName().contains(".NativeService")
                 && ((sInfo.flags & ServiceInfo.FLAG_ISOLATED_PROCESS) != 0);
+        }
+        if (sInfo != null && (sInfo.flags & ServiceInfo.FLAG_ISOLATED_PROCESS) != 0
+                && !mIsNativeIsolated && packageName != null) {
+            final AppHidePolicyService appHide = AppHidePolicyService.get();
+            if (appHide != null && appHide.shouldUseAppZygoteForIsolatedService(packageName)) {
+                sInfo.flags |= ServiceInfo.FLAG_USE_APP_ZYGOTE;
+            }
         }
     }
 

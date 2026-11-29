@@ -249,6 +249,7 @@ import com.android.server.pm.verify.domain.DomainVerificationService;
 import com.android.server.pm.verify.domain.proxy.DomainVerificationProxy;
 import com.android.server.sdksandbox.SdkSandboxManagerLocal;
 import com.android.server.storage.DeviceStorageMonitorInternal;
+import com.android.server.spoof.apphide.AppHidePolicyService;
 import com.android.server.utils.SnapshotCache;
 import com.android.server.utils.TimingsTraceAndSlog;
 import com.android.server.utils.Watchable;
@@ -1466,6 +1467,10 @@ public class PackageManagerService implements PackageSender, TestUtilityService 
         Computer snapshot = snapshotComputer();
         snapshot.enforceCrossUserPermission(binderUid, userId, true, true,
                 "getArchivedPackage");
+        final AppHidePolicyService appHide = AppHidePolicyService.get();
+        if (appHide != null && appHide.shouldHideFromUid(snapshot, binderUid, packageName)) {
+            return null;
+        }
 
         ArchivedPackageParcel archPkg = new ArchivedPackageParcel();
         archPkg.packageName = packageName;

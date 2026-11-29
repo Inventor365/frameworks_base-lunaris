@@ -215,6 +215,7 @@ import com.android.server.statusbar.StatusBarManagerInternal;
 import com.android.server.utils.Slogf;
 import com.android.server.wm.ActivityTaskManagerInternal;
 import com.android.server.wm.AxSandboxService;
+import com.android.server.spoof.apphide.AppHidePolicyService;
 import com.android.server.wm.WindowManagerInternal;
 import com.android.settingslib.RestrictedLockUtils;
 
@@ -1292,6 +1293,10 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                     .resolveCallingUserIdEnforcingPermissionsLocked(userId);
 
             final int callingUid = Binder.getCallingUid();
+            final AppHidePolicyService appHide = AppHidePolicyService.get();
+            if (appHide != null && appHide.isAccessibilitySpoofed(callingUid)) {
+                return IntPair.of(0, 0);
+            }
             String[] clientPackages = mPackageManager.getPackagesForUid(callingUid);
             final AxSandboxService sandbox = AxSandboxService.get();
             if (sandbox != null && clientPackages != null) {
@@ -1629,6 +1634,10 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     private boolean isAccessibilitySpoofed(int uid) {
+        final AppHidePolicyService appHide = AppHidePolicyService.get();
+        if (appHide != null && appHide.isAccessibilitySpoofed(uid)) {
+            return true;
+        }
         final AxSandboxService sandbox = AxSandboxService.get();
         if (!UserHandle.isApp(uid) || sandbox == null) {
             return false;

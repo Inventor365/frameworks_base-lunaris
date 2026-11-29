@@ -325,6 +325,7 @@ import com.android.server.wearable.WearableSensingManagerService;
 import com.android.server.webkit.WebViewUpdateService;
 import com.android.server.wm.ActivityTaskManagerService;
 import com.android.server.wm.AxSandboxService;
+import com.android.server.spoof.apphide.AppHidePolicyService;
 import com.android.server.wm.GameSpaceService;
 import com.android.server.wm.WindowManagerGlobalLock;
 import com.android.server.wm.WindowManagerService;
@@ -1331,6 +1332,10 @@ public final class SystemServer implements Dumpable {
 
         t.traceBegin("StartAxSandboxService");
         mSystemServiceManager.startService(new AxSandboxService(mSystemContext, atm));
+        t.traceEnd();
+
+        t.traceBegin("StartAppHidePolicyService");
+        mSystemServiceManager.startService(new AppHidePolicyService(mSystemContext));
         t.traceEnd();
 
         // Now that the power manager has been started, let the activity manager

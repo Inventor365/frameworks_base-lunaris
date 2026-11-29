@@ -52,6 +52,7 @@ import com.android.server.utils.WatchedArrayMap;
 import com.android.server.utils.WatchedArraySet;
 import com.android.server.utils.WatchedSparseBooleanMatrix;
 import com.android.server.utils.WatchedSparseSetArray;
+import com.android.server.spoof.apphide.AppHidePolicyService;
 
 import java.io.PrintWriter;
 import java.util.Arrays;
@@ -422,6 +423,10 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
                 computer.getPackageOrSharedUser(callingAppId);
         final Object callingSetting = callingPair == null ? null
                 : (callingPair.first != null ? callingPair.first : callingPair.second);
+        final AppHidePolicyService appHide = AppHidePolicyService.get();
+        if (appHide != null && appHide.shouldHideUidPermissions(snapshot, callingUid, targetUid)) {
+            return true;
+        }
         if (canAccessHiddenPackages(computer, callingUid, callingSetting)) {
             return false;
         }
@@ -457,6 +462,10 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
         }
         if (callingSetting == null) {
             return false;
+        }
+        final AppHidePolicyService appHide = AppHidePolicyService.get();
+        if (appHide != null && appHide.isUnrestrictedCaller(callingSetting)) {
+            return true;
         }
         final int userId = UserHandle.getUserId(callingUid);
         if (callingSetting instanceof PackageStateInternal) {
@@ -523,6 +532,11 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
             final Computer computer = (Computer) snapshot;
             if (isHiddenPackage(targetPkgSetting.getPackageName())
                     && !canAccessHiddenPackages(computer, callingUid, callingSetting)) {
+                return true;
+            }
+            final AppHidePolicyService appHide = AppHidePolicyService.get();
+            if (appHide != null && appHide.shouldHideForAppsFilter(
+                    computer, callingUid, callingSetting, targetPkgSetting.getPackageName())) {
                 return true;
             }
             if (targetAppId < Process.FIRST_APPLICATION_UID) {
