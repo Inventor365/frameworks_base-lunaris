@@ -487,6 +487,10 @@ public class AxSpoofManager implements IAxSpoofManager {
         if (daysLeft != null && daysLeft > REFETCH_WINDOW_DAYS) return;
 
         PixelDeviceRepository.PixelProfile matched = runBounded(mFingerprintExecutor, () -> {
+            PixelDeviceRepository.PixelProfile direct =
+                    PixelDeviceRepository.fetchProfileForDevice(
+                            mContext, PixelDeviceRepository.PIF_DEFAULT_CODENAME, null);
+            if (direct != null) return direct;
             List<PixelDeviceRepository.PixelProfile> profiles =
                     PixelDeviceRepository.getProfiles(mContext, true);
             String defaultCodename = PixelDeviceRepository.getDefaultPifCodename(profiles);

@@ -24,6 +24,13 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Set;
 
 /**
@@ -37,11 +44,49 @@ public final class PixelDeviceRepository {
     private static final int CACHE_VERSION = 2;
     private static final String GOOGLE_URL = "https://developer.android.com";
     private static final String FACTORY_IMAGES_URL = "https://developers.google.com/android/images";
+    private static final String FLASH_URL = "https://flash.android.com";
+    private static final String PIXEL_BULLETIN_URL =
+            "https://source.android.com/docs/security/bulletin/pixel";
+    private static final long WARM_CACHE_TTL_MS = 30L * 60 * 1000;
+    private static final long CATALOG_CACHE_TTL_MS = 10L * 60 * 1000;
+    private static final int FETCH_THREADS = 8;
+    private static final int HTTP_CONNECT_TIMEOUT_MS = 10000;
+    private static final int HTTP_READ_TIMEOUT_MS = 10000;
+    private static final int HEAD_TIMEOUT_MS = 6000;
+
+    private static final java.util.regex.Pattern FLASH_API_KEY_PATTERN =
+            java.util.regex.Pattern.compile("AIza[0-9A-Za-z_-]{35}");
+    private static final java.util.regex.Pattern FLASH_CLIENT_CONFIG_PATTERN =
+            java.util.regex.Pattern.compile("data-client-config=\"([^\"]*)\"");
+    private static final java.util.regex.Pattern ROW_PATTERN =
+            java.util.regex.Pattern.compile(
+                    "<tr id=\"([^\"]+)\">\\s*<td[^>]*>([^<]+)</td>",
+                    java.util.regex.Pattern.DOTALL);
 
     private static volatile List<PixelProfile> sMemoryCache = null;
     private static volatile List<PixelProfile> sStableMemoryCache = null;
     private static final Object sFetchLock = new Object();
     private static final Object sStableFetchLock = new Object();
+    private static volatile String sCachedFlashApiKey = null;
+    private static volatile long sCachedFlashApiKeyAt = 0L;
+    private static volatile String sCachedSecBulletinHtml = null;
+    private static volatile long sCachedSecBulletinAt = 0L;
+    private static volatile List<DeviceEntry> sCachedDeviceCatalog = null;
+    private static volatile long sCachedDeviceCatalogAt = 0L;
+
+    /** Lightweight device entry returned by {@link #fetchAvailableDevices()}. */
+    public static final class DeviceEntry {
+        public final String codename;
+        public final String model;
+
+        public DeviceEntry(String codename, String model) {
+            this.codename = codename;
+            this.model = model;
+        }
+
+        public String getCodename() { return codename; }
+        public String getModel() { return model; }
+    }
 
     public static final class PixelProfile {
         public final String codename;
@@ -254,6 +299,7 @@ public final class PixelDeviceRepository {
             case "grizzly":
             case "kodiak":
             case "yogi":
+            case "formosan":
                 return "37";
             default:
                 return null;
@@ -674,222 +720,549 @@ public final class PixelDeviceRepository {
         }
     }
 
-    private static List<PixelProfile> fetchFromNetwork() throws Exception {
-        // Step 1: find all known Android versions
-        String versionsHtml = readUrl(GOOGLE_URL + "/about/versions");
-        List<Integer> knownVersions = new ArrayList<>();
-        java.util.regex.Matcher vm = java.util.regex.Pattern.compile(
-                "https://developer\\.android\\.com/about/versions/(\\d+)")
-                .matcher(versionsHtml);
-        Set<Integer> seen = new HashSet<>();
-        while (vm.find()) {
-            int v = Integer.parseInt(vm.group(1));
-            if (seen.add(v)) knownVersions.add(v);
+    /**
+     * Fetches the live Pixel Canary/Beta device list (codename + friendly model name)
+     * without crawling every device's Flashstation build JSON. Warms the Flash Tool API
+     * key and Pixel Security Bulletin in parallel so a subsequent
+     * {@link #fetchProfileForDevice} completes in under a second.
+     */
+    public static List<DeviceEntry> fetchAvailableDevices() throws Exception {
+        return fetchAvailableDevices(false);
+    }
+
+    public static List<DeviceEntry> fetchAvailableDevices(boolean forceRefresh) throws Exception {
+        long now = System.currentTimeMillis();
+        List<DeviceEntry> warm = sCachedDeviceCatalog;
+        if (!forceRefresh && warm != null && !warm.isEmpty()
+                && (now - sCachedDeviceCatalogAt) < CATALOG_CACHE_TTL_MS) {
+            return warm;
         }
-        Collections.sort(knownVersions, Collections.reverseOrder());
 
-        if (knownVersions.isEmpty()) return Collections.emptyList();
+        long t0 = android.os.SystemClock.elapsedRealtime();
+        ExecutorService pool = newFetchPool(4);
+        try {
+            // Wave 1: versions index + Flash Tool API key + Pixel Security Bulletin in parallel
+            Future<String> versionsFuture = pool.submit(() -> readUrl(GOOGLE_URL + "/about/versions"));
+            Future<String> flashFuture = (getWarmFlashApiKey() == null)
+                    ? pool.submit(() -> {
+                        try {
+                            String key = extractFlashApiKey(readUrl(FLASH_URL));
+                            if (key != null) {
+                                sCachedFlashApiKey = key;
+                                sCachedFlashApiKeyAt = System.currentTimeMillis();
+                            }
+                            return key;
+                        } catch (Exception e) {
+                            Log.w(TAG, "Warm Flash API key fetch failed: " + e.getMessage());
+                            return null;
+                        }
+                    })
+                    : null;
+            Future<String> bulletinFuture = (getWarmSecBulletinHtml() == null)
+                    ? pool.submit(() -> {
+                        try {
+                            String html = readUrl(PIXEL_BULLETIN_URL);
+                            if (html != null && !html.isEmpty()) {
+                                sCachedSecBulletinHtml = html;
+                                sCachedSecBulletinAt = System.currentTimeMillis();
+                            }
+                            return html;
+                        } catch (Exception e) {
+                            Log.w(TAG, "Warm Pixel bulletin fetch failed: " + e.getMessage());
+                            return null;
+                        }
+                    })
+                    : null;
 
-        // Also try maxVersion+1 in case a new release isn't linked yet
-        List<Integer> versions = new ArrayList<>();
-        versions.add(knownVersions.get(0) + 1);
-        versions.addAll(knownVersions);
+            String versionsHtml = versionsFuture.get();
+            List<Integer> knownVersions = new ArrayList<>();
+            java.util.regex.Matcher vm = java.util.regex.Pattern.compile(
+                    "https://developer\\.android\\.com/about/versions/(\\d+)")
+                    .matcher(versionsHtml);
+            Set<Integer> seen = new HashSet<>();
+            while (vm.find()) {
+                int v = Integer.parseInt(vm.group(1));
+                if (seen.add(v)) knownVersions.add(v);
+            }
+            Collections.sort(knownVersions, Collections.reverseOrder());
+            if (knownVersions.isEmpty()) return Collections.emptyList();
 
-        // Step 2: find the latest QPR download-ota page (mirrors PIF's canary device fetch)
-        java.util.regex.Pattern qprPattern = java.util.regex.Pattern.compile(
-                "href=\"(/about/versions/\\d+/qpr(\\d+)/download-ota)\"");
-        java.util.regex.Pattern rowPattern = java.util.regex.Pattern.compile(
-                "<tr id=\"([^\"]+)\">\\s*<td[^>]*>([^<]+)</td>",
-                java.util.regex.Pattern.DOTALL);
+            // Also try maxVersion+1 in case a new release isn't linked yet
+            List<Integer> versions = new ArrayList<>();
+            versions.add(knownVersions.get(0) + 1);
+            versions.addAll(knownVersions);
 
-        for (int version : versions) {
-            try {
-                String latestHtml = readUrl(GOOGLE_URL + "/about/versions/" + version);
-                java.util.regex.Matcher qm = qprPattern.matcher(latestHtml);
-
-                String bestQprPath = null;
-                int bestQpr = -1;
-                while (qm.find()) {
-                    int qprNum = Integer.parseInt(qm.group(2));
-                    if (qprNum > bestQpr) {
-                        bestQpr = qprNum;
-                        bestQprPath = qm.group(1);
-                    }
-                }
-                if (bestQprPath == null) continue;
-
-                // Step 3: extract device codenames from QPR table rows. No known-codename
-                // filter here — an unlisted device (e.g. an unconfirmed Pixel 11 tier) is
-                // still picked up the moment Flash Tool/Google publish it. Union device
-                // codenames from both the OTA and Factory Image pages for this QPR rather
-                // than picking one source and discarding the other — Google doesn't always
-                // publish a device to both pages at the same time (e.g. a newer 'a' series
-                // device can lag on one page), so relying on a single source can silently
-                // drop a device for a cycle.
-                String otaHtml = readUrl(GOOGLE_URL + bestQprPath);
-                String fiPath = bestQprPath.replace("/download-ota", "/download");
-                String fiHtml;
+            // Wave 2: probe top 2 candidate versions concurrently (avoids sequential 404/empty stall)
+            List<String> bestPaths = null;
+            int probeCount = Math.min(2, versions.size());
+            List<Future<List<String>>> versionFutures = new ArrayList<>(probeCount);
+            for (int i = 0; i < probeCount; i++) {
+                final int ver = versions.get(i);
+                versionFutures.add(pool.submit(() -> fetchDownloadPathsForVersion(ver)));
+            }
+            for (int i = 0; i < probeCount; i++) {
                 try {
-                    fiHtml = readUrl(GOOGLE_URL + fiPath);
-                } catch (Exception e) {
-                    fiHtml = ""; // FI page missing/unreachable — fall back to OTA only
+                    List<String> paths = versionFutures.get(i).get();
+                    if (paths != null && !paths.isEmpty()) {
+                        bestPaths = paths;
+                        break;
+                    }
+                } catch (Exception ignored) {
                 }
-
-                // codename -> friendly model name straight from the page table,
-                // e.g. "bluejay" -> "Pixel 6a". Preferred over DEVICE_MODEL_MAP
-                // since it's always current; the map is only a fallback for the
-                // rare case a row's name cell is empty. OTA is scanned first so
-                // its naming wins on overlap, matching prior behavior.
-                Map<String, String> scrapedModelNames = new HashMap<>();
-                List<String> deviceCodenames = new ArrayList<>();
-                Set<String> seenDevices = new HashSet<>();
-                for (String sourceHtml : new String[] { otaHtml, fiHtml }) {
-                    java.util.regex.Matcher rm = rowPattern.matcher(sourceHtml);
-                    while (rm.find()) {
-                        String device = rm.group(1).trim();
-                        String modelName = rm.group(2).trim();
-                        if (seenDevices.add(device)) {
-                            deviceCodenames.add(device);
-                        }
-                        if (!modelName.isEmpty() && !scrapedModelNames.containsKey(device)) {
-                            scrapedModelNames.put(device, modelName);
-                        }
+            }
+            if (bestPaths == null) {
+                for (int i = probeCount; i < versions.size(); i++) {
+                    List<String> paths = fetchDownloadPathsForVersion(versions.get(i));
+                    if (paths != null && !paths.isEmpty()) {
+                        bestPaths = paths;
+                        break;
                     }
                 }
-                if (deviceCodenames.isEmpty()) continue;
+            }
+            if (bestPaths == null || bestPaths.isEmpty()) return Collections.emptyList();
 
-                // Step 4: get Flash Tool API key (same method as PIF canary fetch)
-                String flashHtml = readUrl("https://flash.android.com");
-                java.util.regex.Matcher km = java.util.regex.Pattern.compile(
-                        "AIza[0-9A-Za-z_-]{35}")
-                        .matcher(flashHtml);
-                if (!km.find()) continue;
-                String apiKey = km.group(0);
-
-                // Step 5: for each device, hit the Flash Tool API and extract canary fingerprint
-                long now = System.currentTimeMillis();
-                List<PixelProfile> profiles = new ArrayList<>();
-                String[] imagesHtmlHolder = new String[1]; // lazily fetched, only if needed
-                boolean[] imagesFetchFailed = new boolean[1]; // sticky — don't retry a failed fetch per run
-
-                for (String device : deviceCodenames) {
-                    String product = device + "_beta";
+            // Wave 3: fetch OTA and Factory Image download pages in parallel
+            List<Future<String>> pageFutures = new ArrayList<>(bestPaths.size());
+            for (final String path : bestPaths) {
+                pageFutures.add(pool.submit(() -> {
                     try {
-                        URLConnection conn = new URL(
-                                "https://content-flashstation-pa.googleapis.com/v1/builds"
-                                + "?product=" + product + "&key=" + apiKey)
-                                .openConnection();
-                        conn.setRequestProperty("Referer", "https://flash.android.com");
-                        conn.setRequestProperty("X-Goog-Api-Key", apiKey);
-                        conn.setConnectTimeout(15000);
-                        conn.setReadTimeout(15000);
-                        String buildsJson = new String(
-                                conn.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-                        if (!buildsJson.trim().startsWith("{")) {
-                            // An HTML bot-wall instead of JSON: every remaining device
-                            // would hit the same wall, so keep what we have.
-                            Log.w(TAG, "flashstation rate-limited at " + product
-                                    + ", stopping crawl");
-                            break;
-                        }
-
-                        org.json.JSONObject root = new org.json.JSONObject(buildsJson);
-                        org.json.JSONArray buildsArray = root.optJSONArray("flashstationBuild");
-                        if (buildsArray == null) continue;
-
-                        String id = null;
-                        String incremental = null;
-                        String canaryId = null;
-                        String factoryImageUrl = null;
-                        long bestBuildId = -1;
-
-                        // Take the canary with the highest numeric buildId rather than
-                        // relying on the order the API returns them in.
-                        for (int i = 0; i < buildsArray.length(); i++) {
-                            org.json.JSONObject b = buildsArray.optJSONObject(i);
-                            if (b == null) continue;
-                            org.json.JSONObject meta = b.optJSONObject("previewMetadata");
-                            if (meta == null || !meta.optBoolean("canary")) continue;
-                            String rc = b.optString("releaseCandidateName");
-                            String bid = b.optString("buildId");
-                            if (rc.isEmpty() || bid.isEmpty()) continue;
-                            long rank;
-                            try {
-                                rank = Long.parseLong(bid);
-                            } catch (NumberFormatException e) {
-                                rank = 0;
-                            }
-                            if (rank <= bestBuildId) continue;
-                            bestBuildId = rank;
-                            id = rc;
-                            incremental = bid;
-                            String mid = meta.optString("id");
-                            canaryId = mid.contains("canary-") ? mid : null;
-                            String fiUrl = b.optString("factoryImageDownloadUrl");
-                            if (fiUrl.isEmpty()) fiUrl = meta.optString("factoryImageDownloadUrl");
-                            factoryImageUrl = fiUrl.isEmpty() ? null : fiUrl;
-                        }
-                        if (id == null || incremental == null) {
-                            // No canary/beta build published for this device yet
-                            // (e.g. a newly announced generation) — fall back to
-                            // its newest published stable build instead of
-                            // dropping it from the list entirely.
-                            if (imagesFetchFailed[0]) continue;
-                            try {
-                                if (imagesHtmlHolder[0] == null) {
-                                    imagesHtmlHolder[0] = readUrl(FACTORY_IMAGES_URL);
-                                }
-                                String scrapedName = scrapeHeadingName(device, imagesHtmlHolder[0]);
-                                PixelProfile stable = fetchStableProfile(
-                                        device, imagesHtmlHolder[0], now, scrapedName);
-                                if (stable != null) {
-                                    profiles.add(stable);
-                                } else {
-                                    Log.w(TAG, "No canary or stable build found for " + device);
-                                }
-                            } catch (Exception e) {
-                                Log.w(TAG, "Stable fallback failed for " + device + ": " + e.getMessage());
-                                imagesFetchFailed[0] = true;
-                            }
-                            continue;
-                        }
-
-                        // Derive security patch from canary ID month (e.g. "canary-202605")
-                        String securityPatch = patchFromBuildId(id);
-                        if (canaryId != null) {
-                            java.util.regex.Matcher cm = java.util.regex.Pattern.compile(
-                                    "canary-(\\d{4})(\\d{2})")
-                                    .matcher(canaryId);
-                            if (cm.find()) {
-                                securityPatch = cm.group(1) + "-" + cm.group(2) + "-05";
-                            }
-                        }
-
-                        // Precise release date from the factory image itself — this is what
-                        // lets expiry tracking be maximally accurate rather than assuming the
-                        // 1st of the canary month.
-                        String releaseDate = fetchLastModifiedDate(factoryImageUrl);
-
-                        String fingerprint = "google/" + product + "/" + device
-                                + ":CANARY/" + id + "/" + incremental + ":user/release-keys";
-                        String model = scrapedModelNames.getOrDefault(device,
-                                DEVICE_MODEL_MAP.getOrDefault(
-                                        device, "Unknown Pixel (" + device + ")"));
-
-                        profiles.add(new PixelProfile(
-                                device, model, "google", device, product,
-                                fingerprint, id, securityPatch, now, releaseDate));
+                        return readUrl(GOOGLE_URL + path);
                     } catch (Exception e) {
-                        Log.w(TAG, "Failed to fetch canary build for " + device + ": " + e.getMessage());
+                        return "";
+                    }
+                }));
+            }
+
+            Map<String, String> scrapedModelNames = new HashMap<>();
+            List<String> deviceCodenames = new ArrayList<>();
+            Set<String> seenDevices = new HashSet<>();
+            for (Future<String> pf : pageFutures) {
+                String sourceHtml;
+                try {
+                    sourceHtml = pf.get();
+                } catch (Exception e) {
+                    continue;
+                }
+                if (sourceHtml == null || sourceHtml.isEmpty()) continue;
+                java.util.regex.Matcher rm = ROW_PATTERN.matcher(sourceHtml);
+                while (rm.find()) {
+                    String device = rm.group(1).trim();
+                    String modelName = rm.group(2).trim();
+                    if (seenDevices.add(device)) {
+                        deviceCodenames.add(device);
+                    }
+                    if (!modelName.isEmpty() && !scrapedModelNames.containsKey(device)) {
+                        scrapedModelNames.put(device, modelName);
                     }
                 }
+            }
 
-                if (!profiles.isEmpty()) return profiles;
-            } catch (Exception e) {
-                // try next version
+            // Best-effort wait for already-in-flight warm fetches so next single-device fetch is instant
+            awaitQuietly(flashFuture, 2500);
+            awaitQuietly(bulletinFuture, 2500);
+
+            List<DeviceEntry> entries = new ArrayList<>(deviceCodenames.size());
+            for (String codename : deviceCodenames) {
+                String model = scrapedModelNames.getOrDefault(codename,
+                        DEVICE_MODEL_MAP.getOrDefault(
+                                codename, "Unknown Pixel (" + codename + ")"));
+                entries.add(new DeviceEntry(codename, model));
+            }
+            if (!entries.isEmpty()) {
+                List<DeviceEntry> unmodifiable = Collections.unmodifiableList(entries);
+                sCachedDeviceCatalog = unmodifiable;
+                sCachedDeviceCatalogAt = System.currentTimeMillis();
+                Log.i(TAG, "Fetched " + unmodifiable.size() + " canary devices in "
+                        + (android.os.SystemClock.elapsedRealtime() - t0) + "ms");
+                return unmodifiable;
+            }
+            return Collections.emptyList();
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /**
+     * Fetches the latest Canary (or stable fallback) profile for ONE specific Pixel codename
+     * and merges it into the persistent device cache. Avoids crawling all 20+ devices when only
+     * one device is needed (interactive picker selection or default auto-refresh).
+     */
+    public static PixelProfile fetchProfileForDevice(Context context, String codename,
+            String modelHint) {
+        if (codename == null || codename.isEmpty()) return null;
+        long t0 = android.os.SystemClock.elapsedRealtime();
+        try {
+            String apiKey = ensureFlashApiKey();
+            String bulletinHtml = ensureSecBulletinHtml();
+            if (apiKey == null) return null;
+
+            long now = System.currentTimeMillis();
+            CanaryRaw raw = fetchCanaryRaw(codename, apiKey, null);
+            PixelProfile profile;
+            if (raw != null) {
+                String releaseDate = fetchLastModifiedDate(raw.factoryImageUrl);
+                String securityPatch = resolveSecurityPatch(raw.id, raw.canaryId, bulletinHtml);
+                String product = codename + "_beta";
+                String fingerprint = "google/" + product + "/" + codename
+                        + ":CANARY/" + raw.id + "/" + raw.incremental + ":user/release-keys";
+                String model = (modelHint != null && !modelHint.isEmpty())
+                        ? modelHint
+                        : DEVICE_MODEL_MAP.getOrDefault(
+                                codename, "Unknown Pixel (" + codename + ")");
+                profile = new PixelProfile(
+                        codename, model, "google", codename, product,
+                        fingerprint, raw.id, securityPatch, now, releaseDate);
+            } else {
+                // No canary yet for this codename — fall back to its newest stable build
+                String imagesHtml = readUrl(FACTORY_IMAGES_URL);
+                String scrapedName = scrapeHeadingName(codename, imagesHtml);
+                if (scrapedName == null && modelHint != null && !modelHint.isEmpty()) {
+                    scrapedName = modelHint;
+                }
+                profile = fetchStableProfile(codename, imagesHtml, now, scrapedName);
+            }
+
+            if (profile != null) {
+                mergeProfileIntoCache(context, profile);
+                Log.i(TAG, "Fetched profile for " + codename + " (" + profile.buildId
+                        + ", patch=" + profile.securityPatch + ") in "
+                        + (android.os.SystemClock.elapsedRealtime() - t0) + "ms");
+            }
+            return profile;
+        } catch (Exception e) {
+            Log.w(TAG, "Single-device fetch failed for " + codename + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static void mergeProfileIntoCache(Context context, PixelProfile profile) {
+        if (context == null || profile == null) return;
+        synchronized (sFetchLock) {
+            List<PixelProfile> existing = new ArrayList<>(readCache(context));
+            boolean replaced = false;
+            for (int i = 0; i < existing.size(); i++) {
+                if (profile.codename.equals(existing.get(i).codename)) {
+                    existing.set(i, profile);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) {
+                existing.add(0, profile);
+            }
+            writeCache(context, existing);
+        }
+    }
+
+    private static final class CanaryRaw {
+        final String id;
+        final String incremental;
+        final String canaryId;
+        final String factoryImageUrl;
+
+        CanaryRaw(String id, String incremental, String canaryId, String factoryImageUrl) {
+            this.id = id;
+            this.incremental = incremental;
+            this.canaryId = canaryId;
+            this.factoryImageUrl = factoryImageUrl;
+        }
+    }
+
+    private static List<String> fetchDownloadPathsForVersion(int version) {
+        try {
+            String latestHtml = readUrl(GOOGLE_URL + "/about/versions/" + version);
+            // Factory image (".../download") and OTA (".../download-ota") pages, for
+            // either a QPR or the base release.
+            java.util.regex.Matcher pm = java.util.regex.Pattern.compile(
+                    "href=\"(/about/versions/" + version
+                    + "(?:/qpr(\\d+))?/download(-ota)?)\"").matcher(latestHtml);
+            int bestQpr = -1;
+            List<String[]> pages = new ArrayList<>();
+            while (pm.find()) {
+                int qprNum = pm.group(2) == null ? 0 : Integer.parseInt(pm.group(2));
+                pages.add(new String[] { pm.group(1), String.valueOf(qprNum) });
+                if (qprNum > bestQpr) bestQpr = qprNum;
+            }
+            if (pages.isEmpty()) return Collections.emptyList();
+
+            List<String> paths = new ArrayList<>();
+            for (String[] page : pages) {
+                if (Integer.parseInt(page[1]) != bestQpr || paths.contains(page[0])) continue;
+                if (page[0].endsWith("-ota")) paths.add(0, page[0]);
+                else paths.add(page[0]);
+            }
+            return paths;
+        } catch (Exception e) {
+            return Collections.emptyList();
+        }
+    }
+
+    private static CanaryRaw fetchCanaryRaw(String device, String apiKey,
+            AtomicBoolean rateLimited) throws Exception {
+        if (rateLimited != null && rateLimited.get()) return null;
+        String product = device + "_beta";
+        URLConnection conn = new URL(
+                "https://content-flashstation-pa.googleapis.com/v1/builds"
+                + "?product=" + product + "&key=" + apiKey)
+                .openConnection();
+        conn.setRequestProperty("Referer", FLASH_URL);
+        conn.setRequestProperty("X-Goog-Api-Key", apiKey);
+        conn.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
+        conn.setReadTimeout(HTTP_READ_TIMEOUT_MS);
+        String buildsJson;
+        try (InputStream is = conn.getInputStream()) {
+            buildsJson = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        if (!buildsJson.trim().startsWith("{")) {
+            if (rateLimited != null) rateLimited.set(true);
+            Log.w(TAG, "flashstation rate-limited at " + product);
+            return null;
+        }
+
+        JSONObject root = new JSONObject(buildsJson);
+        JSONArray buildsArray = root.optJSONArray("flashstationBuild");
+        if (buildsArray == null) return null;
+
+        String id = null;
+        String incremental = null;
+        String canaryId = null;
+        String factoryImageUrl = null;
+        long bestBuildId = -1;
+
+        for (int i = 0; i < buildsArray.length(); i++) {
+            JSONObject b = buildsArray.optJSONObject(i);
+            if (b == null) continue;
+            JSONObject meta = b.optJSONObject("previewMetadata");
+            if (meta == null || !meta.optBoolean("canary")) continue;
+            String rc = b.optString("releaseCandidateName");
+            String bid = b.optString("buildId");
+            if (rc.isEmpty() || bid.isEmpty()) continue;
+            long rank;
+            try {
+                rank = Long.parseLong(bid);
+            } catch (NumberFormatException e) {
+                rank = 0;
+            }
+            if (rank <= bestBuildId) continue;
+            bestBuildId = rank;
+            id = rc;
+            incremental = bid;
+            String mid = meta.optString("id");
+            canaryId = mid.contains("canary-") ? mid : null;
+            String fiUrl = b.optString("factoryImageDownloadUrl");
+            if (fiUrl.isEmpty()) fiUrl = meta.optString("factoryImageDownloadUrl");
+            factoryImageUrl = fiUrl.isEmpty() ? null : fiUrl;
+        }
+        if (id == null || incremental == null) return null;
+        return new CanaryRaw(id, incremental, canaryId, factoryImageUrl);
+    }
+
+    private static List<PixelProfile> fetchFromNetwork() throws Exception {
+        long t0 = android.os.SystemClock.elapsedRealtime();
+        List<DeviceEntry> devices = fetchAvailableDevices(true);
+        if (devices.isEmpty()) return Collections.emptyList();
+
+        String apiKey = ensureFlashApiKey();
+        if (apiKey == null) return Collections.emptyList();
+        String bulletinHtml = ensureSecBulletinHtml();
+
+        long now = System.currentTimeMillis();
+        AtomicBoolean rateLimited = new AtomicBoolean(false);
+        Object imagesLock = new Object();
+        String[] imagesHtmlHolder = new String[1];
+        boolean[] imagesFetchFailed = new boolean[1];
+
+        ExecutorService pool = newFetchPool(Math.min(FETCH_THREADS, Math.max(1, devices.size())));
+        try {
+            // Fetch all device canary builds in parallel
+            List<Future<CanaryRaw>> rawFutures = new ArrayList<>(devices.size());
+            for (final DeviceEntry entry : devices) {
+                rawFutures.add(pool.submit(() -> {
+                    try {
+                        return fetchCanaryRaw(entry.codename, apiKey, rateLimited);
+                    } catch (Exception e) {
+                        Log.w(TAG, "Failed to fetch canary build for "
+                                + entry.codename + ": " + e.getMessage());
+                        return null;
+                    }
+                }));
+            }
+
+            CanaryRaw[] raws = new CanaryRaw[devices.size()];
+            // Deduplicate Last-Modified HEAD requests by release wave (canaryId|buildId):
+            // Google publishes all devices in a canary wave on the same date, cutting ~20 HEAD
+            // requests down to 1-2 parallel requests.
+            Map<String, String> releaseKeyToUrl = new HashMap<>();
+            for (int i = 0; i < devices.size(); i++) {
+                try {
+                    raws[i] = rawFutures.get(i).get();
+                } catch (Exception ignored) {
+                }
+                if (raws[i] != null && raws[i].factoryImageUrl != null) {
+                    String key = (raws[i].canaryId != null ? raws[i].canaryId : "")
+                            + "|" + raws[i].id;
+                    releaseKeyToUrl.putIfAbsent(key, raws[i].factoryImageUrl);
+                }
+            }
+
+            Map<String, String> releaseDates = new ConcurrentHashMap<>();
+            if (!releaseKeyToUrl.isEmpty()) {
+                List<Future<?>> headFutures = new ArrayList<>(releaseKeyToUrl.size());
+                for (final Map.Entry<String, String> e : releaseKeyToUrl.entrySet()) {
+                    headFutures.add(pool.submit(() -> {
+                        String d = fetchLastModifiedDate(e.getValue());
+                        if (d != null) releaseDates.put(e.getKey(), d);
+                    }));
+                }
+                for (Future<?> hf : headFutures) {
+                    awaitQuietly(hf, HEAD_TIMEOUT_MS + 1000L);
+                }
+            }
+
+            List<PixelProfile> profiles = new ArrayList<>(devices.size());
+            for (int i = 0; i < devices.size(); i++) {
+                DeviceEntry entry = devices.get(i);
+                CanaryRaw raw = raws[i];
+                if (raw == null) {
+                    if (rateLimited.get()) continue;
+                    String imagesHtml;
+                    synchronized (imagesLock) {
+                        if (imagesFetchFailed[0]) continue;
+                        if (imagesHtmlHolder[0] == null) {
+                            try {
+                                imagesHtmlHolder[0] = readUrl(FACTORY_IMAGES_URL);
+                            } catch (Exception e) {
+                                Log.w(TAG, "Stable fallback failed: " + e.getMessage());
+                                imagesFetchFailed[0] = true;
+                                continue;
+                            }
+                        }
+                        imagesHtml = imagesHtmlHolder[0];
+                    }
+                    String scrapedName = scrapeHeadingName(entry.codename, imagesHtml);
+                    PixelProfile stable = fetchStableProfile(
+                            entry.codename, imagesHtml, now,
+                            scrapedName != null ? scrapedName : entry.model);
+                    if (stable != null) {
+                        profiles.add(stable);
+                    }
+                    continue;
+                }
+
+                String securityPatch = resolveSecurityPatch(raw.id, raw.canaryId, bulletinHtml);
+                String releaseKey = (raw.canaryId != null ? raw.canaryId : "") + "|" + raw.id;
+                String releaseDate = releaseDates.get(releaseKey);
+                String product = entry.codename + "_beta";
+                String fingerprint = "google/" + product + "/" + entry.codename
+                        + ":CANARY/" + raw.id + "/" + raw.incremental + ":user/release-keys";
+                profiles.add(new PixelProfile(
+                        entry.codename, entry.model, "google", entry.codename, product,
+                        fingerprint, raw.id, securityPatch, now, releaseDate));
+            }
+
+            Log.i(TAG, "Fetched " + profiles.size() + " profiles in "
+                    + (android.os.SystemClock.elapsedRealtime() - t0) + "ms");
+            return profiles;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /**
+     * The Flash Tool key lives in the page's data-client-config attribute (HTML-escaped
+     * JSON). Look there first so another Google key on the page is never picked up,
+     * and only fall back to scanning the whole page.
+     */
+    private static String extractFlashApiKey(String html) {
+        if (html == null || html.isEmpty()) return null;
+        java.util.regex.Matcher cm = FLASH_CLIENT_CONFIG_PATTERN.matcher(html);
+        if (cm.find()) {
+            java.util.regex.Matcher km = FLASH_API_KEY_PATTERN.matcher(cm.group(1));
+            if (km.find()) return km.group();
+        }
+        java.util.regex.Matcher km = FLASH_API_KEY_PATTERN.matcher(html);
+        return km.find() ? km.group() : null;
+    }
+
+    private static String getWarmFlashApiKey() {
+        String key = sCachedFlashApiKey;
+        return (key != null && (System.currentTimeMillis() - sCachedFlashApiKeyAt) < WARM_CACHE_TTL_MS)
+                ? key : null;
+    }
+
+    private static String ensureFlashApiKey() {
+        String key = getWarmFlashApiKey();
+        if (key != null) return key;
+        try {
+            key = extractFlashApiKey(readUrl(FLASH_URL));
+            if (key != null) {
+                sCachedFlashApiKey = key;
+                sCachedFlashApiKeyAt = System.currentTimeMillis();
+            }
+            return key;
+        } catch (Exception e) {
+            Log.w(TAG, "Failed fetching Flash Tool API key: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static String getWarmSecBulletinHtml() {
+        String html = sCachedSecBulletinHtml;
+        return (html != null && (System.currentTimeMillis() - sCachedSecBulletinAt) < WARM_CACHE_TTL_MS)
+                ? html : null;
+    }
+
+    private static String ensureSecBulletinHtml() {
+        String html = getWarmSecBulletinHtml();
+        if (html != null) return html;
+        try {
+            html = readUrl(PIXEL_BULLETIN_URL);
+            if (html != null && !html.isEmpty()) {
+                sCachedSecBulletinHtml = html;
+                sCachedSecBulletinAt = System.currentTimeMillis();
+            }
+            return html;
+        } catch (Exception e) {
+            Log.w(TAG, "Failed fetching Pixel Security Bulletin: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static String resolveSecurityPatch(String id, String canaryId, String bulletinHtml) {
+        String securityPatch = patchFromBuildId(id);
+        if (canaryId != null) {
+            java.util.regex.Matcher cm = java.util.regex.Pattern.compile(
+                    "canary-(\\d{4})(\\d{2})").matcher(canaryId);
+            if (cm.find()) {
+                String ym = cm.group(1) + "-" + cm.group(2);
+                if (bulletinHtml != null && !bulletinHtml.isEmpty()) {
+                    java.util.regex.Matcher bm = java.util.regex.Pattern.compile(
+                            "<td>(" + java.util.regex.Pattern.quote(ym) + "-\\d{2})</td>")
+                            .matcher(bulletinHtml);
+                    if (bm.find()) {
+                        return bm.group(1);
+                    }
+                }
+                securityPatch = ym + "-05";
             }
         }
-        return Collections.emptyList();
+        return securityPatch;
+    }
+
+    private static ExecutorService newFetchPool(int threads) {
+        return Executors.newFixedThreadPool(threads, r -> {
+            Thread t = new Thread(r, "PixelRepoFetch");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    private static void awaitQuietly(Future<?> f, long timeoutMs) {
+        if (f == null) return;
+        try {
+            f.get(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (Exception ignored) {
+        }
     }
 
     /**
@@ -1061,8 +1434,8 @@ public final class PixelDeviceRepository {
 
     private static String readUrl(String url) throws Exception {
         URLConnection conn = new URL(url).openConnection();
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(15000);
+        conn.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
+        conn.setReadTimeout(HTTP_READ_TIMEOUT_MS);
         InputStream input = conn.getInputStream();
         try {
             byte[] bytes = input.readAllBytes();
@@ -1083,8 +1456,8 @@ public final class PixelDeviceRepository {
             java.net.HttpURLConnection conn =
                     (java.net.HttpURLConnection) new URL(url).openConnection();
             conn.setRequestMethod("HEAD");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(10000);
+            conn.setConnectTimeout(HEAD_TIMEOUT_MS);
+            conn.setReadTimeout(HEAD_TIMEOUT_MS);
             String lastModified = conn.getHeaderField("Last-Modified");
             conn.disconnect();
             if (lastModified == null) return null;
