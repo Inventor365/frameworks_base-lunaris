@@ -575,6 +575,19 @@ public class BiometricUnlockController extends KeyguardUpdateMonitorCallback imp
                 && mPowerManager.isInteractive() && mOrderUnlockAndWake
                 && mOrderUnlockAndWake;
 
+        // Wake before dismissing the keyguard. Dismissing it first (the Android 17
+        // newDozingKeyguardStates order) ends the doze pulse while PowerManager is
+        // still dozing: DozeScreenState turns the panel OFF and the wake then has
+        // to power it on again, blocked until the launcher draws (~350 ms of black
+        // between the fingerprint and the unlock animation). The transition
+        // interactor learns the unlock mode first, so DOZING->GONE still skips
+        // the lockscreen.
+        if (mMode != MODE_NONE && !wakeInKeyguard) {
+            if (isWakeAndUnlock()) {
+                mBiometricUnlockInteractor.setBiometricUnlockState(mode, biometricUnlockSource);
+            }
+            wakeUp.run();
+        }
         switch (mMode) {
             case MODE_DISMISS_BOUNCER:
                 Trace.beginSection("MODE_DISMISS_BOUNCER");
@@ -618,10 +631,6 @@ public class BiometricUnlockController extends KeyguardUpdateMonitorCallback imp
                 break;
         }
         onModeChanged(mMode, biometricUnlockSource);
-        if (mMode != MODE_NONE && !wakeInKeyguard) {
-            wakeUp.run();
-        }
-
         Trace.endSection();
     }
 
