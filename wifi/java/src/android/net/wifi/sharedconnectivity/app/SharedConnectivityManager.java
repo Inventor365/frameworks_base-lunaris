@@ -321,7 +321,13 @@ public class SharedConnectivityManager {
             synchronized (mProxyDataLock) {
                 mProxyMap.put(callback, proxy);
             }
-        } catch (RemoteException e) {
+        } catch (RemoteException | RuntimeException e) {
+            // The provider can throw across binder, e.g. GMS answers
+            // IllegalStateException("Service without Chimera impl") until its
+            // module is downloaded on a freshly flashed device. This runs from
+            // onServiceConnected on the client's main thread, so letting it
+            // escape crash-looped SystemUI on first boot; report it as a
+            // failed registration instead.
             Log.e(TAG, "Exception in registerCallback", e);
             callback.onRegisterCallbackFailed(e);
         }
