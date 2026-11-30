@@ -115,6 +115,8 @@ public class AxSpoofManager implements IAxSpoofManager {
             "manufacturer", "brand", "model", "device", "name",
     };
     private static final String PIF_BUILD_ID_PROP = "persist.sys.pif.build.id";
+    private static final String PIF_BUILD_FINGERPRINT_PROP = "persist.sys.pif.build.fingerprint";
+    private static final String PIF_BUILD_INCREMENTAL_PROP = "persist.sys.pif.build.incremental";
     private static final String PIF_SECURITY_PATCH_PROP = "persist.sys.pif.security_patch";
     private static final String PIF_API_LEVEL_PROP = "persist.sys.pif.api_level";
     private static final String PIF_BUILD_TYPE_PROP = "persist.sys.pif.build.type";
@@ -137,6 +139,7 @@ public class AxSpoofManager implements IAxSpoofManager {
     // the config getters below return null, the refresh never starts and GMS is
     // left alone. Set once by enableSpoofing() and persisted in ACTIVATED_KEY.
     private volatile boolean mActivated;
+    private volatile boolean mTrickyStoreOn = true;
     private TaskStackListener mTaskListener;
     private final Runnable mRefreshAfterClear = this::refreshNow;
 
@@ -184,14 +187,19 @@ public class AxSpoofManager implements IAxSpoofManager {
                 if (uri == null) return;
                 final String last = uri.getLastPathSegment();
                 if (last == null) return;
+                if (TRICKYSTORE_ENABLED_KEY.equals(last)) {
+                    mTrickyStoreOn = readTrickyStoreOn();
+                    mDuckRkp.onSettingsChanged(true);
+                    Log.i(TAG, "Spoof config refreshed: " + last);
+                    return;
+                }
                 refreshKey(last);
                 if (Settings.Secure.SPOOF_PIF_CONFIG.equals(last)) {
                     onPifConfigChanged();
                 }
                 if (Settings.Secure.SPOOF_TRICKYSTORE_KEYBOX.equals(last)
-                        || Settings.Secure.SPOOF_DUCK_RKP_ENABLED.equals(last)
-                        || "spoof_trickystore_enabled".equals(last)) {
-                    mDuckRkp.onSettingsChanged("spoof_trickystore_enabled".equals(last));
+                        || Settings.Secure.SPOOF_DUCK_RKP_ENABLED.equals(last)) {
+                    mDuckRkp.onSettingsChanged(false);
                 }
                 Log.i(TAG, "Spoof config refreshed: " + last);
             }
@@ -200,9 +208,9 @@ public class AxSpoofManager implements IAxSpoofManager {
             mResolver.registerContentObserver(
                     Settings.Secure.getUriFor(key), false, mObserver, UserHandle.USER_ALL);
         }
-        mResolver.registerContentObserver(Settings.System.getUriFor("spoof_trickystore_enabled"),
+        mResolver.registerContentObserver(Settings.System.getUriFor(TRICKYSTORE_ENABLED_KEY),
                 false, mObserver, UserHandle.USER_SYSTEM);
-
+        mTrickyStoreOn = readTrickyStoreOn();
         mActivated = Settings.Secure.getIntForUser(
                 mResolver, ACTIVATED_KEY, 0, UserHandle.USER_SYSTEM) != 0;
         if (mActivated) {
@@ -341,6 +349,8 @@ public class AxSpoofManager implements IAxSpoofManager {
             setStagedProp(PIF_PRODUCT_PROP_PREFIX + name, null);
         }
         setStagedProp(PIF_BUILD_ID_PROP, null);
+        setStagedProp(PIF_BUILD_FINGERPRINT_PROP, null);
+        setStagedProp(PIF_BUILD_INCREMENTAL_PROP, null);
         setStagedProp(PIF_SECURITY_PATCH_PROP, null);
         setStagedProp(PIF_API_LEVEL_PROP, null);
         setStagedProp(PIF_BUILD_TYPE_PROP, null);
@@ -437,6 +447,10 @@ public class AxSpoofManager implements IAxSpoofManager {
     /** One fingerprint pass, without touching the hourly schedule. */
     private void refreshNow() {
         if (!mActivated) return;
+        if (mResolver != null && Settings.System.getIntForUser(
+                mResolver, TRICKYSTORE_ENABLED_KEY, 1, UserHandle.USER_SYSTEM) != 0) {
+            TrickyStoreService.getInstance().checkRevocationIfDue();
+        }
         try {
             refreshPixelFingerprintIfStale();
         } catch (Exception e) {
@@ -640,6 +654,11 @@ public class AxSpoofManager implements IAxSpoofManager {
                 fields.get("*.build.id"), fields.get("ID"),
                 buildIdFromFingerprint(fields.get("FINGERPRINT")));
         setStagedProp(PIF_BUILD_ID_PROP, buildId);
+        final String buildFingerprint = firstNonEmpty(
+                fields.get("*.build.fingerprint"), fields.get("FINGERPRINT"));
+        setStagedProp(PIF_BUILD_FINGERPRINT_PROP,
+                buildFingerprint != null && buildFingerprint.length() <= PROP_VALUE_MAX_CHARS
+                        ? buildFingerprint : null);
         // ro.*.build.type/tags for every partition and ro.build.description/flavor, so they
         // agree with the spoofed fingerprint. An unofficial ROM reports test-keys on the
         // partitions bionic doesn't pin, and its own description everywhere.
@@ -656,6 +675,7 @@ public class AxSpoofManager implements IAxSpoofManager {
                 PixelDeviceRepository.releaseFromFingerprint(fields.get("FINGERPRINT")));
         final String incremental = firstNonEmpty(
                 fields.get("INCREMENTAL"), tail != null ? tail[2] : null);
+        setStagedProp(PIF_BUILD_INCREMENTAL_PROP, incremental);
         final boolean haveDescription = product != null && type != null && release != null
                 && buildId != null && incremental != null && tags != null;
         // Same layout as a stock build: product-type release id incremental tags
@@ -691,7 +711,8 @@ public class AxSpoofManager implements IAxSpoofManager {
                 final String value = e.getValue();
                 if (key.indexOf('.') < 0 && key.indexOf('*') < 0) continue;
                 if (key.equals("*") || key.startsWith("persist.sys.pif.")) continue;
-                if (key.equals("*.build.id") || key.equals("*.security_patch")
+                if (key.equals("*.build.id") || key.equals("*.build.fingerprint")
+                        || key.equals("*.security_patch")
                         || key.equals("*api_level") || key.equals("*.build.type")
                         || key.equals("*.build.tags")) continue;
                 if (value == null || value.isEmpty()) continue;
@@ -842,15 +863,22 @@ public class AxSpoofManager implements IAxSpoofManager {
         return getCached(Settings.Secure.SPOOF_GAMEPROPS_CONFIG);
     }
 
+    private boolean readTrickyStoreOn() {
+        return mResolver == null || Settings.System.getIntForUser(
+                mResolver, TRICKYSTORE_ENABLED_KEY, 1, UserHandle.USER_SYSTEM) != 0;
+    }
+
     @Override
     public String getTrickyStoreTarget() {
-        if (!mActivated) return null;
+        if (!mActivated || !mTrickyStoreOn) return null;
         return getCached(Settings.Secure.SPOOF_TRICKYSTORE_TARGET);
     }
 
     @Override
     public String getTrickyStoreKeyBox() {
-        if (!mActivated || mDuckRkp == null || !canReadTrickyStoreKeybox()) return null;
+        if (!mActivated || !mTrickyStoreOn || mDuckRkp == null || !canReadTrickyStoreKeybox()) {
+            return null;
+        }
         long token = Binder.clearCallingIdentity();
         try {
             return mDuckRkp.getKeybox();
@@ -928,7 +956,7 @@ public class AxSpoofManager implements IAxSpoofManager {
 
     @Override
     public String getTrickyStorePatch() {
-        if (!mActivated) return null;
+        if (!mActivated || !mTrickyStoreOn) return null;
         return getCached(Settings.Secure.SPOOF_TRICKYSTORE_PATCH);
     }
 }

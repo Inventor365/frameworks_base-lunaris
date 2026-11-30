@@ -248,20 +248,31 @@ public final class PixelDeviceRepository {
      */
     public static String getInitialSdkInt(String device) {
         final String known = getKnownInitialSdkInt(device);
-        return known != null ? known : DEFAULT_INITIAL_SDK;
+        return clampInitialSdkToCurrent(known != null ? known : DEFAULT_INITIAL_SDK);
     }
 
     /**
      * Launch SDK for the config's DEVICE_INITIAL_SDK_INT. A known codename always gets
-     * its table value, because a configured one can be stale for the profile it came
-     * with (a Pixel 10 Pro XL "mustang" config carrying the Pixel 6a's 32 fails the
-     * fingerprint cross-check). Only a codename missing from the table falls back to
-     * [configured], which may be null or empty if the config has none.
+     * its table value, clamped to the running OS SDK_INT so a newer Pixel Canary profile
+     * never reports a first API level higher than the running Android release. Only a
+     * codename missing from the table falls back to [configured].
      */
     public static String resolveInitialSdkInt(String device, String configured) {
         final String known = getKnownInitialSdkInt(device);
-        if (known != null) return known;
-        return configured == null || configured.trim().isEmpty() ? null : configured.trim();
+        if (known != null) return clampInitialSdkToCurrent(known);
+        return configured == null || configured.trim().isEmpty()
+                ? null : clampInitialSdkToCurrent(configured.trim());
+    }
+
+    private static String clampInitialSdkToCurrent(String sdk) {
+        if (sdk == null || Build.VERSION.SDK_INT <= 0) return sdk;
+        try {
+            int parsed = Integer.parseInt(sdk);
+            if (parsed > Build.VERSION.SDK_INT) {
+                return Integer.toString(Build.VERSION.SDK_INT);
+            }
+        } catch (NumberFormatException ignored) {}
+        return sdk;
     }
 
     /** Launch SDK of a codename in the table, or null for an unknown or missing one. */

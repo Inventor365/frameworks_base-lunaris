@@ -91,6 +91,7 @@ public final class PlayIntegritySpoofService {
     // spoof the configured FINGERPRINT field only, or any other value = use that literal
     // string as a custom FINGERPRINT to serve to Play Store instead of the DroidGuard one.
     private volatile String mSpoofVendingFinger = "0";
+    private volatile boolean mSpoofVendingFingerExplicit = false;
     // 0 = disabled, 1 = spoof Play Store's SDK_INT to 32, N > 1 = spoof it to N.
     // Never raises SDK_INT above the real one.
     private volatile int mSpoofVendingSdk = 0;
@@ -149,7 +150,14 @@ public final class PlayIntegritySpoofService {
         mLastLoadAttempt = SystemClock.uptimeMillis();
         mBuildFields.clear();
         mConfigLoaded = false;
-
+        mVerboseLogs = 0;
+        mSpoofBuild = true;
+        mSpoofProvider = false;
+        mSpoofSignature = false;
+        mSpoofVendingFinger = "0";
+        mSpoofVendingFingerExplicit = false;
+        mSpoofVendingSdk = 0;
+        mDebug = false;
         IActivityManager am = ActivityManager.getService();
         if (am == null) {
             if (!mLoadFailureLogged) {
@@ -329,15 +337,17 @@ public final class PlayIntegritySpoofService {
                 break;
             case "spoofVendingFinger":
                 mSpoofVendingFinger = value;
+                mSpoofVendingFingerExplicit = true;
                 break;
             case "spoofVendingBuild":
                 // Deprecated key from before this service matched upstream's
                 // FINGERPRINT-only vending spoof. Only honored as a fallback if
                 // spoofVendingFinger hasn't already been set by this config.
-                if ("0".equals(mSpoofVendingFinger)
+                if (!mSpoofVendingFingerExplicit
                         && ("1".equals(value) || "true".equalsIgnoreCase(value))) {
                     Log.w(TAG, "spoofVendingBuild is deprecated, treating as spoofVendingFinger=1");
                     mSpoofVendingFinger = "1";
+                    mSpoofVendingFingerExplicit = true;
                 }
                 break;
             case "spoofVendingSdk":
@@ -365,8 +375,12 @@ public final class PlayIntegritySpoofService {
         }
     }
 
+    public static boolean isTargetProcess(String processName) {
+        return DROIDGUARD_PACKAGE.equals(processName) || VENDING_PACKAGE.equals(processName);
+    }
+
     public boolean shouldSpoof(String processName) {
-        if (!DROIDGUARD_PACKAGE.equals(processName) && !VENDING_PACKAGE.equals(processName)) {
+        if (!isTargetProcess(processName)) {
             return false;
         }
         ensureLoaded();
@@ -435,12 +449,24 @@ public final class PlayIntegritySpoofService {
         String setting = mSpoofVendingFinger;
         if (setting == null || setting.isEmpty()
                 || "0".equals(setting) || "false".equalsIgnoreCase(setting)) {
+            // Guard against ROM builds whose baked Build.FINGERPRINT is an ephemeral
+            // CANARY or test/dev-keys print (which expires and breaks Play Store
+            // certification and STRONG integrity even when vending spoofing is disabled).
+            if (isUncertifiedOrEphemeralRomFingerprint()) {
+                return mBuildFields.get("FINGERPRINT");
+            }
             return null;
         }
         if ("1".equals(setting) || "true".equalsIgnoreCase(setting)) {
             return mBuildFields.get("FINGERPRINT");
         }
         return setting;
+    }
+
+    private static boolean isUncertifiedOrEphemeralRomFingerprint() {
+        final String fp = Build.FINGERPRINT;
+        if (fp == null || fp.isEmpty()) return true;
+        return fp.contains(":CANARY/") || fp.endsWith("test-keys") || fp.endsWith("dev-keys");
     }
 
     /**
