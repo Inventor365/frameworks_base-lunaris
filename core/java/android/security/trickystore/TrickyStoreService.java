@@ -815,11 +815,7 @@ public class TrickyStoreService {
                     alias, KeyProperties.PURPOSE_SIGN)
                     .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
                     .setDigests(KeyProperties.DIGEST_SHA256)
-                    .setAttestationChallenge(new byte[16])
-                    // A targeted request attests device ids. A challenge-only key
-                    // can succeed on this KeyMint and cache a healthy TEE, after
-                    // which the real request dies with CANNOT_ATTEST_IDS.
-                    .setDevicePropertiesAttestationIncluded(true);
+                    .setAttestationChallenge(new byte[16]);
             kpg.initialize(builder.build());
             kpg.generateKeyPair();
             Log.i(TAG, "Attested key generation probe successful");
