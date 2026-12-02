@@ -78,6 +78,9 @@ public final class PowerProfilePanelDelegate implements SystemUIDialog.Delegate 
     @Override
     public void onCreate(SystemUIDialog dialog, Bundle savedInstanceState) {
         mDialog = dialog;
+        // New rows below: the next bind() must select on them even if the profile is unchanged.
+        mShownProfile = Integer.MIN_VALUE;
+        mChoices.clear();
         Context c = dialog.getContext();
         View root = LayoutInflater.from(c).inflate(R.layout.qs_yuki_power_panel, null);
         root.setAccessibilityPaneTitle(c.getString(R.string.yuki_power_title));

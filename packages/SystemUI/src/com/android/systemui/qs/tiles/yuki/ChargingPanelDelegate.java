@@ -95,6 +95,8 @@ public final class ChargingPanelDelegate implements SystemUIDialog.Delegate {
     @Override
     public void onCreate(SystemUIDialog dialog, Bundle savedInstanceState) {
         mDialog = dialog;
+        // New segments below: the next bind() must select on them even if the mode is unchanged.
+        mShownMode = null;
         Context c = dialog.getContext();
         View root = LayoutInflater.from(c).inflate(R.layout.qs_yuki_charging_panel, null);
         root.setAccessibilityPaneTitle(c.getString(R.string.yuki_charging_panel_title));
