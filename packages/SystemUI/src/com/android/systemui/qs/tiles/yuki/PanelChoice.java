@@ -73,6 +73,11 @@ final class PanelChoice {
                 info.setChecked(mSelected);
             }
         });
+        // Every panel inflates fresh rows, and the layout shows the tick. Start from the same
+        // unselected state setSelected() reports, or its early return would leave the tick
+        // showing on a row that was never selected.
+        mView.setSelected(false);
+        if (mCheck != null) mCheck.setVisibility(View.INVISIBLE);
         apply(0f);
         // "Fully rounded" depends on the height, known only after layout.
         view.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
