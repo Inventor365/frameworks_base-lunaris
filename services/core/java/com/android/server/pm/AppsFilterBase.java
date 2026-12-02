@@ -373,20 +373,81 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
     }
 
     private static final Set<String> ROM_PACKAGES_EXACT = Set.of(
-            "lineageos.platform"
+            "lineageos.platform",
+            "android.overlay.lineage"
     );
+
+    private static final String[] ROM_FEATURE_AND_LIB_PREFIXES = {
+            "org.lineageos.",
+            "lineageos.",
+            "com.libremobileos.",
+            "com.crdroid.",
+            "com.android.axion.",
+            "com.axion.",
+            "co.aospa.",
+            "io.chaldeaprjkt.",
+            "org.evolution.",
+            "org.lunaris.",
+            "com.lunaris.",
+            "org.omnirom.",
+            "org.protonaosp.",
+            "org.neoteric.",
+            "com.neoteric.",
+            "com.penguin.",
+            "org.penguin.",
+    };
 
     private static boolean isRomPackage(@NonNull String packageName) {
         return packageName.startsWith("org.lineageos.")
+                || packageName.startsWith("lineageos.")
+                || packageName.startsWith("com.android.settings.lineage.")
                 || packageName.startsWith("com.libremobileos.")
                 || packageName.startsWith("com.crdroid.")
                 || packageName.startsWith("com.android.axion.")
+                || packageName.startsWith("com.axion.")
                 || packageName.startsWith("co.aospa.")
                 || packageName.startsWith("io.chaldeaprjkt.")
                 || packageName.startsWith("org.evolution.")
                 || packageName.startsWith("org.lunaris.")
+                || packageName.startsWith("com.lunaris.")
                 || packageName.startsWith("org.omnirom.")
-                || packageName.startsWith("org.protonaosp.");
+                || packageName.startsWith("org.protonaosp.")
+                || packageName.startsWith("com.andromeda.haptics")
+                || packageName.startsWith("org.neoteric.")
+                || packageName.startsWith("com.neoteric.")
+                || packageName.startsWith("com.penguin.")
+                || packageName.startsWith("org.clover.")
+                || packageName.startsWith("com.clover.")
+                || packageName.startsWith("org.penguin.");
+    }
+
+    public static boolean isHiddenRomFeature(@Nullable String featureName) {
+        if (featureName == null) {
+            return false;
+        }
+        for (String prefix : ROM_FEATURE_AND_LIB_PREFIXES) {
+            if (featureName.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isHiddenRomSharedLibrary(@Nullable String libName) {
+        return isHiddenRomFeature(libName);
+    }
+
+    public static boolean canCallerAccessHiddenPackages(@NonNull Computer snapshot,
+            int callingUid) {
+        final int callingAppId = UserHandle.getAppId(callingUid);
+        if (callingAppId < Process.FIRST_APPLICATION_UID) {
+            return true;
+        }
+        final Pair<PackageStateInternal, SharedUserApi> p =
+                snapshot.getPackageOrSharedUser(callingAppId);
+        final Object callingSetting = p == null ? null
+                : (p.first != null ? p.first : p.second);
+        return canAccessHiddenPackages(snapshot, callingUid, callingSetting);
     }
 
     public static boolean shouldHideFromUid(@NonNull Computer snapshot, int callingUid,
@@ -394,15 +455,7 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
         if (!isHiddenPackage(targetPackageName)) {
             return false;
         }
-        final int callingAppId = UserHandle.getAppId(callingUid);
-        if (callingAppId < Process.FIRST_APPLICATION_UID) {
-            return false;
-        }
-        final Pair<PackageStateInternal, SharedUserApi> p =
-                snapshot.getPackageOrSharedUser(callingAppId);
-        final Object callingSetting = p == null ? null
-                : (p.first != null ? p.first : p.second);
-        return !canAccessHiddenPackages(snapshot, callingUid, callingSetting);
+        return !canCallerAccessHiddenPackages(snapshot, callingUid);
     }
 
     public static boolean shouldHideUidPermissions(@NonNull PackageDataSnapshot snapshot,
