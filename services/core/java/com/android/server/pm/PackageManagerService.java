@@ -2988,6 +2988,14 @@ public class PackageManagerService implements PackageSender, TestUtilityService 
 
     public boolean hasSystemFeature(String name, int version) {
         // allow instant applications
+        if (AppsFilterBase.isHiddenRomFeature(name)) {
+            final int callingUid = Binder.getCallingUid();
+            if (UserHandle.getAppId(callingUid) >= Process.FIRST_APPLICATION_UID
+                    && !AppsFilterBase.canCallerAccessHiddenPackages(
+                            snapshotComputer(), callingUid)) {
+                return false;
+            }
+        }
         final FeatureInfo feat = mAvailableFeatures.get(name);
         if (feat == null) {
             return false;
@@ -5500,9 +5508,22 @@ public class PackageManagerService implements PackageSender, TestUtilityService 
         @Override
         public @NonNull ParceledListSlice<FeatureInfo> getSystemAvailableFeatures() {
             // allow instant applications
-            ArrayList<FeatureInfo> res;
-            res = new ArrayList<>(mAvailableFeatures.size() + 1);
-            res.addAll(mAvailableFeatures.values());
+            final int callingUid = Binder.getCallingUid();
+            final boolean filterRomFeatures =
+                    UserHandle.getAppId(callingUid) >= Process.FIRST_APPLICATION_UID
+                            && !AppsFilterBase.canCallerAccessHiddenPackages(
+                                    snapshotComputer(), callingUid);
+            ArrayList<FeatureInfo> res = new ArrayList<>(mAvailableFeatures.size() + 1);
+            if (filterRomFeatures) {
+                for (FeatureInfo feat : mAvailableFeatures.values()) {
+                    if (feat != null && AppsFilterBase.isHiddenRomFeature(feat.name)) {
+                        continue;
+                    }
+                    res.add(feat);
+                }
+            } else {
+                res.addAll(mAvailableFeatures.values());
+            }
             final FeatureInfo fi = new FeatureInfo();
             fi.reqGlEsVersion = SystemProperties.getInt("ro.opengles.version",
                     FeatureInfo.GL_ES_VERSION_UNDEFINED);

@@ -4543,6 +4543,10 @@ public class ComputerEngine implements Computer {
     @Override
     public ArrayMap<String, String> getSystemSharedLibraryNamesAndPaths() {
         // allow instant applications
+        final int callingUid = Binder.getCallingUid();
+        final boolean filterRomLibs =
+                UserHandle.getAppId(callingUid) >= Process.FIRST_APPLICATION_UID
+                        && !AppsFilterBase.canCallerAccessHiddenPackages(this, callingUid);
         final WatchedArrayMap<String, WatchedLongSparseArray<SharedLibraryInfo>> sharedLibraries =
                 getSharedLibraries();
         final ArrayMap<String, String> libs = new ArrayMap<>();
@@ -4556,13 +4560,16 @@ public class ComputerEngine implements Computer {
             for (int j = 0; j < versionCount; j++) {
                 SharedLibraryInfo libraryInfo = versionedLib.valueAt(j);
                 if (!libraryInfo.isStatic()) {
-                    libs.put(libraryInfo.getName(), libraryInfo.getPath());
+                    if (!filterRomLibs
+                            || !AppsFilterBase.isHiddenRomSharedLibrary(libraryInfo.getName())) {
+                        libs.put(libraryInfo.getName(), libraryInfo.getPath());
+                    }
                     break;
                 }
                 final PackageStateInternal ps =
                         getPackageStateInternal(libraryInfo.getPackageName());
-                if (ps != null && !filterSharedLibPackage(ps, Binder.getCallingUid(),
-                        UserHandle.getUserId(Binder.getCallingUid()),
+                if (ps != null && !filterSharedLibPackage(ps, callingUid,
+                        UserHandle.getUserId(callingUid),
                         PackageManager.MATCH_STATIC_SHARED_AND_SDK_LIBRARIES)) {
                     libs.put(libraryInfo.getName(), libraryInfo.getPath());
                     break;

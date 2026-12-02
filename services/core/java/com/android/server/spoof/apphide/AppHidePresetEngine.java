@@ -102,12 +102,14 @@ public final class AppHidePresetEngine {
     private static final Set<String> EXACT_CUSTOM_ROM = Set.of(
             "io.chaldeaprjkt.gamespace",
             "powersaver.pro",
-            "lineageos.platform"
+            "lineageos.platform",
+            "android.overlay.lineage"
     );
 
     private static final String[] CUSTOM_ROM_PREFIXES = {
             "lineageos.",
             "org.lineageos.",
+            "com.android.settings.lineage.",
             "com.caf.",
             "org.calyxos.",
             "co.aospa.",
@@ -116,7 +118,9 @@ public final class AppHidePresetEngine {
             "org.evolution.",
             "org.evolutionx.",
             "org.lunaris.",
+            "com.lunaris.",
             "com.android.axion.",
+            "com.axion.",
             "com.crdroid.",
             "com.android.system.switch.",
             "com.accents.",
@@ -127,9 +131,16 @@ public final class AppHidePresetEngine {
             "com.custom.overlay.",
             "com.gnonymous.gvisualmod.",
             "com.libremobileos.",
+            "com.andromeda.haptics",
             "com.nikgapps.",
             "com.potato.",
             "eu.xiaomi.",
+            "org.neoteric.",
+            "com.neoteric.",
+            "com.penguin.",
+            "org.clover.",
+            "com.clover.",
+            "org.penguin.",
     };
 
     private static final Set<String> EXACT_DETECTOR_APPS = Set.of(
@@ -176,6 +187,7 @@ public final class AppHidePresetEngine {
             "com.henrikherzig.playintegritychecker",
             "com.thend.integritychecker",
             "com.flinkapps.safteynet",
+            "com.eltavine.duckdetector",
             "com.bryancandi.knoxcheck"
     );
 
