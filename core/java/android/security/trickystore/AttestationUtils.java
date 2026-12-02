@@ -243,21 +243,23 @@ public final class AttestationUtils {
 
     public static void initBootHash() {
         Log.i(TAG, "initBootHash: Starting boot hash initialization");
-        byte[] hash = readPersisted(HBK_FILE);
-        if (!isNullOrZeroBootHash(hash)) {
-            sBootHash = hash;
-            Log.i(TAG, "initBootHash: Boot hash loaded from disk: " + bytesToHex(hash));
-            setVbmetaDigestProp(bytesToHex(hash));
-            return;
-        }
+        byte[] persisted = readPersisted(HBK_FILE);
         Log.i(TAG, "initBootHash: Attempting TEE extraction");
-        hash = extractBootHashFromTee();
+        byte[] hash = extractBootHashFromTee();
         if (!isNullOrZeroBootHash(hash)) {
             sBootHashFallback = false;
             sBootHash = hash;
-            writePersisted(HBK_FILE, hash);
+            if (!java.util.Arrays.equals(persisted, hash)) {
+                writePersisted(HBK_FILE, hash);
+            }
             Log.i(TAG, "initBootHash: TEE extraction successful, setting prop");
             setVbmetaDigestProp(bytesToHex(hash));
+            return;
+        }
+        if (!isNullOrZeroBootHash(persisted)) {
+            sBootHash = persisted;
+            Log.i(TAG, "initBootHash: Boot hash loaded from disk: " + bytesToHex(persisted));
+            setVbmetaDigestProp(bytesToHex(persisted));
             return;
         }
         hash = getBootHashFromProp();
