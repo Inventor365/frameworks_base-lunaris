@@ -598,6 +598,13 @@ public final class AppHidePolicyService extends SystemService
 
     private boolean shouldHideInt(@NonNull String caller, @NonNull String query,
             @NonNull AppConfig appConfig, @NonNull PolicySnapshot snap) {
+        // Play services modules are GMS code and get GMS's own visibility. As non-system
+        // packages, whitelist mode would otherwise hide them, and the caller's GMS client
+        // libraries (Cast, Maps, ...) retry the module load in a tight loop.
+        if (AppHideConstants.isGmsModule(query)) {
+            if (AppHideConstants.GMS_PACKAGES.contains(caller)) return false;
+            query = AppHideConstants.GMS_PACKAGE_NAME;
+        }
         if (appConfig.extraAppList.contains(query)) {
             return !appConfig.useWhitelist;
         }

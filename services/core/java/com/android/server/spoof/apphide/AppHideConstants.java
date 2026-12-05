@@ -40,6 +40,13 @@ public final class AppHideConstants {
             GSF_PACKAGE_NAME
     );
 
+    /** Play services modules (dynamite_*, policy_*): separate packages installed under /data. */
+    public static final String GMS_MODULE_PREFIX = GMS_PACKAGE_NAME + ".";
+
+    public static boolean isGmsModule(String packageName) {
+        return packageName.startsWith(GMS_MODULE_PREFIX);
+    }
+
     public static final String SETTINGS_GLOBAL = "global";
     public static final String SETTINGS_SYSTEM = "system";
     public static final String SETTINGS_SECURE = "secure";
