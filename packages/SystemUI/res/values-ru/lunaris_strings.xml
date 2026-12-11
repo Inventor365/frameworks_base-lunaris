@@ -1,0 +1,441 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2024-2026 Lunaris AOSP
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+
+    <string name="lunaris_qs_brightness_slider">Яркость</string>
+    <string name="lunaris_qs_volume_slider">Громкость</string>
+    <string name="lunaris_qs_brightness_tile">Управление яркостью (2×2)</string>
+    <string name="lunaris_qs_volume_tile">Управление громкостью (2×2)</string>
+    <string name="lunaris_qs_flashlight_slider">Ползунок фонарика</string>
+    <string name="lunaris_qs_flashlight_slider_hint">Нажмите для переключения. Удерживайте и перетаскивайте для регулировки яркости.</string>
+    <string name="lunaris_qs_slider_rotate_horizontal">Сделать ползунок горизонтальным</string>
+    <string name="lunaris_qs_slider_rotate_vertical">Сделать ползунок вертикальным</string>
+    <string name="lunaris_qs_slider_manual_brightness">Переключиться на ручную яркость</string>
+    <string name="lunaris_qs_slider_auto_brightness">Переключиться на автоматическую яркость</string>
+    <string name="lunaris_qs_slider_ringer_mode">Изменить режим звонка</string>
+    <string name="lunaris_qs_ringer_slider_hint">Нажмите для изменения звукового режима. Удерживайте для включения режима «Не беспокоить».</string>
+    <string name="lunaris_qs_ringer_dnd_on">Включить «Не беспокоить»</string>
+    <string name="lunaris_qs_ringer_dnd_off">Выключить «Не беспокоить»</string>
+    <string name="lunaris_qs_media_not_playing">Медиа не воспроизводится</string>
+    <string name="lunaris_qs_media_no_history">Нет истории воспроизведения</string>
+    <string name="lunaris_qs_tile_stack">Стопка плиток</string>
+    <string name="lunaris_qs_stack_edit">Изменить стопку плиток</string>
+    <string name="lunaris_qs_stack_hint">Проведите вверх или вниз для переключения плиток. Перетащите плитку на плитку 2×2 или в стопку для их группировки.</string>
+    <string name="lunaris_qs_stack_page">Плитка %1$d из %2$d</string>
+    <string name="lunaris_qs_stack_previous">Предыдущая плитка</string>
+    <string name="lunaris_qs_stack_next">Следующая плитка</string>
+    <string name="lunaris_qs_stack_unavailable_tile">Недоступная плитка</string>
+    <string name="lunaris_qs_stack_move_up">Переместить %1$s выше</string>
+    <string name="lunaris_qs_stack_move_down">Переместить %1$s ниже</string>
+
+    <string name="empty_shade_all_clear">Всё чисто</string>
+    <string name="empty_shade_breathe">Сделайте вдох</string>
+    <string name="empty_shade_break">Время для небольшой паузы</string>
+    <string name="empty_shade_enjoy_day">Хорошего дня</string>
+    <string name="empty_shade_quiet_moment">Немного тишины</string>
+    <string name="empty_shade_nothing_waiting">Ничего не требует вашего внимания</string>
+    <string name="empty_shade_nice_and_clear">Чисто и аккуратно</string>
+
+    <!-- Statusbar Icons -->
+    <string name="status_bar_nfc">NFC</string>
+    <string name="status_bar_data_saver">Экономия трафика</string>
+    <string name="status_bar_call_strength">Уровень сигнала вызова</string>
+
+    <!-- Notification counter -->
+    <string name="status_bar_notification_info_overflow" translatable="false">\u221E</string>
+
+    <!-- Name of the roaming status bar icon. -->
+    <string name="status_bar_roaming">Индикатор роуминга</string>
+
+    <!-- Data disabled icon -->
+    <string name="data_disabled_icon_title">Значок отключенной передачи данных</string>
+
+    <!-- Disable stacked mobile icons -->
+    <string name="disable_stacked_mobile_icons_title">Отключить объединенный значок данных</string>
+    
+    <string name="status_bar_small_network_type_title">Small network type icon</string>
+
+    <!-- 4G icon instead LTE -->
+    <string name="fourg_icon_title">Значок 4G</string>
+
+    <!-- 5G SA icon -->
+    <string name="status_bar_fiveg_sa_icon_title">Индикатор 5G</string>
+    <string name="status_bar_fiveg_sa_icon_default">По умолчанию (5G SA)</string>
+    <string name="status_bar_fiveg_sa_icon_plus">5G+</string>
+    <string name="status_bar_fiveg_sa_icon_only">5G</string>
+
+    <!-- Weather -->
+    <string name="weather_condition_clouds">Облачно</string>
+    <string name="weather_condition_rain">Дождь</string>
+    <string name="weather_condition_clear">Ясное небо</string>
+    <string name="weather_condition_storm">Шторм</string>
+    <string name="weather_condition_snow">Снег</string>
+    <string name="weather_condition_wind">Ветрено</string>
+    <string name="weather_condition_mist">Туман</string>
+
+    <!-- Indication on the keyguard that is shown when the device is charging with a dash charger. Should match keyguard_plugged_in_dash_charging [CHAR LIMIT=40]-->
+    <string name="keyguard_indication_dash_charging_time"><xliff:g id="percentage">%2$s</xliff:g> • Быстрая зарядка Dash (<xliff:g id="charging_time_left" example="4 hours and 2 minutes">%1$s</xliff:g> до полной)</string>
+    <string name="keyguard_plugged_in_dash_charging"><xliff:g id="percentage">%s</xliff:g> • Быстрая зарядка Dash</string>
+
+    <!-- Indication on the keyguard that is shown when the device is charging with a warp charger. Should match keyguard_plugged_in_warp_charging [CHAR LIMIT=40]-->
+    <string name="keyguard_indication_warp_charging_time"><xliff:g id="percentage">%2$s</xliff:g> • Быстрая зарядка Warp (<xliff:g id="charging_time_left" example="4 hours and 2 minutes">%1$s</xliff:g> до полной)</string>
+    <string name="keyguard_plugged_in_warp_charging"><xliff:g id="percentage">%s</xliff:g> • Быстрая зарядка Warp</string>
+
+    <!-- Indication on the keyguard that is shown when the device is charging with a VOOC charger. Should match keyguard_plugged_in_vooc_charging [CHAR LIMIT=40]-->
+    <string name="keyguard_indication_vooc_charging_time"><xliff:g id="percentage">%2$s</xliff:g> • Быстрая зарядка VOOC (<xliff:g id="charging_time_left" example="4 hours and 2 minutes">%1$s</xliff:g> до полной)</string>
+    <string name="keyguard_plugged_in_vooc_charging"><xliff:g id="percentage">%s</xliff:g> • Быстрая зарядка VOOC</string>
+
+    <!-- Indication on the keyguard that is shown when the device is charging with a turbo power charger. Should match keyguard_plugged_in_turbo_charging [CHAR LIMIT=40]-->
+    <string name="keyguard_indication_turbo_power_time"><xliff:g id="percentage">%2$s</xliff:g> • Быстрая зарядка Turbo (<xliff:g id="charging_time_left" example="4 hours and 2 minutes">%1$s</xliff:g> до полной)</string>
+    <string name="keyguard_plugged_in_turbo_charging"><xliff:g id="percentage">%s</xliff:g> • Быстрая зарядка Turbo</string>
+
+    <!-- Smartspace -->
+    <string name="accessibility_next_alarm">Следующий будильник в %s</string>
+    <string name="accessibility_smartspace_page">Страница %1$d из %2$d</string>
+    <string name="generic_smartspace_concatenated_desc" translatable="false">%1$s, %2$s</string>
+    <string name="smartspace_content_desc">На видном месте</string>
+    <string name="smartspace_flight_qr_code">QR-код</string>
+    <string name="smartspace_icu_date_pattern" translatable="false">EEEMMMd</string>
+    <string name="smartspace_role_desc">Просмотр</string>
+
+    <!-- Button to restart SystemUI, within the Restart Options dialog -->
+    <string name="global_action_restart_systemui">SystemUI</string>
+    <string name="power_menu_options">Параметры питания</string>
+    <string name="power_menu_choice_systemui">Перезапустить SystemUI</string>
+    <string name="power_menu_choice_systemui_description">Быстро — перезапускает только интерфейс</string>
+    <string name="power_menu_choice_system">Перезагрузить устройство</string>
+    <string name="power_menu_choice_system_description">Полная перезагрузка</string>
+    <string name="power_menu_choice_recovery">Перезагрузка в Recovery</string>
+    <string name="power_menu_choice_recovery_description">Загружает напрямую в режим восстановления (Recovery)</string>
+    <string name="power_menu_choice_bootloader">Перезагрузка в Bootloader</string>
+    <string name="power_menu_choice_bootloader_description">Загружает в режим загрузчика (Bootloader)</string>
+    <string name="power_menu_choice_fastboot">Перезагрузка в Fastbootd</string>
+    <string name="power_menu_choice_fastboot_description">Загружает в режим fastbootd</string>
+    <string name="power_menu_choice_download">Перезагрузка в режим загрузки</string>
+    <string name="power_menu_choice_download_description">Загружает в режим загрузки (Download)</string>
+    <string name="power_menu_restart_options">Параметры перезагрузки</string>
+    <string name="power_menu_more_actions">Другие действия</string>
+    <string name="power_menu_slide_to_power_off">Сдвиньте для выключения</string>
+    <string name="power_menu_slide_to_recovery">Сдвиньте для входа в Recovery</string>
+    <string name="power_menu_slide_to_bootloader">Сдвиньте для входа в Bootloader</string>
+    <string name="power_menu_slide_to_restart">Сдвиньте для перезагрузки</string>
+    <string name="power_menu_slide_up">Сдвиг вверх: %1$s</string>
+    <string name="power_menu_slide_down">Сдвиг вниз: %1$s</string>
+
+    <!-- On The Go -->
+    <string name="onthego_notif_ticker">Режим On-The-Go активирован</string>
+    <string name="onthego_notif_title">Режим On-The-Go активен</string>
+    <string name="onthego_notif_stop">Остановить</string>
+    <string name="onthego_notif_options">Параметры</string>
+    <string name="onthego_notif_error">Не удалось запустить On-The-Go</string>
+    <string name="onthego_notif_restart">Перезапустить On-The-Go</string>
+    <string name="onthego_notif_camera_changed">Режим камеры изменен</string>
+    <string name="onthego_service_toggle">Автоматически перезапускать службу</string>
+    <string name="onthego_channel_name">Основная</string>
+    <string name="global_action_onthego">On-The-Go</string>
+    <string name="onthego_dialog_title">On-The-Go</string>
+    <string name="onthego_opacity_title">Прозрачность камеры</string>
+    <string name="onthego_opacity_default">50%</string>
+    <string name="onthego_restart_title">Перезапуск при переключении камеры</string>
+    <string name="onthego_restart_summary">Кратковременно перезапускать предпросмотр при смене камеры</string>
+    <string name="onthego_front_camera_title">Фронтальная камера</string>
+    <string name="onthego_front_camera_summary">Использовать фронтальную камеру вместо основной</string>
+
+    <!-- Data usage info in QS footer -->
+    <string name="usage_data">использовано</string>
+    <string name="usage_data_weekly">использовано на этой неделе</string>
+    <string name="usage_data_default_suffix">Мобильный интернет</string>
+    <string name="usage_wifi_default_suffix">Wi-Fi</string>
+
+    <!-- Kill button in notification guts -->
+    <string name="force_stop_dlg_title">Принудительно остановить?</string>
+    <string name="force_stop_dlg_text">При принудительной остановке приложение может работать некорректно.</string>
+
+    <!-- Label for UI element which allows to use lens on screenshot [CHAR LIMIT=30] -->
+    <string name="screenshot_lens_label">Объектив</string>
+
+    <!-- Label for screenshot UI to save -->
+    <string name="screenshot_save_to_storage_label">Сохранить в хранилище</string>
+
+    <!-- Sound QS Tile -->
+    <string name="quick_settings_sound_label">Звук</string>
+    <string name="quick_settings_sound_ring">Звонок</string>
+    <string name="quick_settings_sound_vibrate">Вибрация</string>
+    <string name="quick_settings_sound_silent">Без звука</string>
+
+    <!-- CPUInfo tile -->
+    <string name="quick_settings_cpuinfo_label">Информация о ЦП</string>
+
+    <!-- FPS Info tile -->
+    <string name="quick_settings_fpsinfo_label">Информация о FPS</string>
+
+    <!-- FPS view text placeholder -->
+    <string name="fps_text_placeholder">FPS: <xliff:g id="fps" example="90">%1$d</xliff:g></string>
+
+    <!-- Compass QS Tile -->
+    <string name="quick_settings_compass_label">Компас</string>
+    <string name="quick_settings_compass_value"><xliff:g id="degrees">%1$.0f</xliff:g>\u00b0 <xliff:g id="direction">%2$s</xliff:g></string>
+    <string name="quick_settings_compass_init">Инициализация\u2026</string>
+    <string name="quick_settings_compass_N">С</string>
+    <string name="quick_settings_compass_NE">СВ</string>
+    <string name="quick_settings_compass_E">В</string>
+    <string name="quick_settings_compass_SE">ЮВ</string>
+    <string name="quick_settings_compass_S">Ю</string>
+    <string name="quick_settings_compass_SW">ЮЗ</string>
+    <string name="quick_settings_compass_W">З</string>
+    <string name="quick_settings_compass_NW">СЗ</string>
+
+    <!-- DataSwitch Tile -->
+    <string name="qs_data_switch_label">Переключить сим-карту передачи данных</string>
+
+    <!-- Volume panel QS tile -->
+    <string name="quick_settings_volume_panel_label">Панель громкости</string>
+
+    <!-- Weather Tile -->
+    <string name="omnijaws_service_error">Ошибка загрузки данных о погоде</string>
+    <string name="omnijaws_service_unknown">Нет данных о погоде</string>
+    <string name="omnijaws_label_default">Погода</string>
+
+    <!-- Refresh Rate Tile -->
+    <string name="refresh_rate_tile_label">Частота обновления</string>
+    <string name="refresh_rate_unknown">Неизвестно</string>
+    <string name="auto_mode_label">Авто</string>
+
+    <!-- Screenshot Tile -->
+    <string name="screenshot_long_press">Долгое нажатие — выбранная область</string>
+
+    <!-- Language toggle tile -->
+    <string name="quick_settings_locale_label">Язык</string>
+    <string name="quick_settings_locale_more_locales_toast">Сначала настройте несколько языков</string>
+
+    <!-- AI Assistant affordance [CHAR LIMIT=32] -->
+    <string name="accessibility_assistant_button">ИИ-ассистент</string>
+
+    <!-- Preferred network tile -->
+    <string name="qs_preferred_network_label">Предпочтительная сеть</string>
+    <string name="qs_preferred_network_lte">4G / LTE</string>
+    <string name="qs_preferred_network_nr">5G / NR</string>
+    <string name="qs_preferred_network_unsupported">Не поддерживается</string>
+
+    <!-- Text while recognizing face -->
+    <string name="face_unlock_recognizing">Распознавание лица...</string>
+
+    <!-- QuickSettings: InternetDialog: Summary for how many devices are connected to the hotspot [CHAR LIMIT=NONE] -->
+    <plurals name="quick_settings_internet_hotspot_summary_num_devices">
+        <item quantity="one">Подключено %d устройство</item>
+        <item quantity="few">Подключено %d устройства</item>
+        <item quantity="many">Подключено %d устройств</item>
+        <item quantity="other">Подключено %d устройств</item>
+    </plurals>
+
+    <!-- 5G toggle in Internet Dialog -->
+    <string name="enable_fiveg">Включить 5G</string>
+
+    <!-- Label for notification action to delete a screen recording file [CHAR LIMIT=35] -->
+    <string name="screenrecord_delete_label">Удалить</string>
+    <!-- A toast message shown after successfully deleting a screen recording [CHAR LIMIT=NONE] -->
+    <string name="screenrecord_delete_description">Запись экрана удалена</string>
+
+    <!-- Internet -->
+    <string name="status_bar_settings_network_speed">Скорость интернета</string>
+
+    <!-- System Theme Re-evaluation Toast -->
+    <string name="reevaluating_system_theme">Повторная оценка системной темы... Пожалуйста, подождите несколько секунд</string>
+
+    <string name="default_user_name">Lunaris AOSP</string>
+
+    <!-- VPN tethering QS tile -->
+    <string name="vpn_tethering_label">Тэтеринг VPN</string>
+    <string name="vpn_tethering_changed_off">Тэтеринг VPN выключен.</string>
+    <string name="vpn_tethering_changed_on">Тэтеринг VPN включен.</string>
+
+    <!-- Clock Weather -->
+    <string name="clock_ide_weather_data_unavailable">null</string>
+    
+    <!-- AxDynamicBar strings [CHAR LIMIT=NONE] -->
+    <string name="ax_dynamic_bar_timer">Таймер</string>
+    <string name="ax_dynamic_bar_stopwatch">Секундомер</string>
+    <string name="ax_dynamic_bar_alarm">Будильник</string>
+    <string name="ax_dynamic_bar_flashlight">Фонарик</string>
+    <string name="ax_dynamic_bar_hotspot">Точка доступа</string>
+    <string name="ax_dynamic_bar_hotspot_active">Точка доступа активна</string>
+    <string name="ax_dynamic_bar_vpn_active">VPN активен</string>
+    <string name="ax_dynamic_bar_screen_recording">Запись экрана</string>
+    <string name="ax_dynamic_bar_now_playing">Сейчас играет</string>
+    <string name="ax_dynamic_bar_media_output">Вывод аудио</string>
+    <string name="ax_dynamic_bar_sound_mode">Звуковой режим</string>
+    <string name="ax_dynamic_bar_silent">Без звука</string>
+    <string name="ax_dynamic_bar_vibrate">Вибрация</string>
+    <string name="ax_dynamic_bar_ring">Звонок</string>
+    <string name="ax_dynamic_bar_charging">Зарядка</string>
+    <string name="ax_dynamic_bar_wireless">Беспроводная</string>
+    <string name="ax_dynamic_bar_saver">Экономия</string>
+    <string name="ax_dynamic_bar_music">Музыка</string>
+    <string name="ax_dynamic_bar_copied">Скопировано</string>
+    <string name="ax_dynamic_bar_copied_feedback">Скопировано!</string>
+    <string name="ax_dynamic_bar_image_copied">Изображение скопировано</string>
+    <string name="ax_dynamic_bar_copy_image">Копировать изображение</string>
+    <string name="ax_dynamic_bar_clipboard_image_desc">Изображение из буфера обмена</string>
+    <string name="ax_dynamic_bar_image">Изображение</string>
+    <string name="ax_dynamic_bar_url">URL</string>
+    <string name="ax_dynamic_bar_dismiss">Закрыть</string>
+    <string name="ax_dynamic_bar_open">Открыть</string>
+    <string name="ax_dynamic_bar_stop">Остановить</string>
+    <string name="ax_dynamic_bar_stop_recording">Остановить запись</string>
+    <string name="ax_dynamic_bar_reset">Сбросить</string>
+    <string name="ax_dynamic_bar_clear_all">Очистить все</string>
+    <string name="ax_dynamic_bar_show_more">Показать больше</string>
+    <string name="ax_dynamic_bar_show_less">Показать меньше</string>
+    <string name="ax_dynamic_bar_play">Воспроизвести</string>
+    <string name="ax_dynamic_bar_pause">Пауза</string>
+    <string name="ax_dynamic_bar_paused">Приостановлено</string>
+    <string name="ax_dynamic_bar_saved">Сохранено</string>
+    <string name="ax_dynamic_bar_recording">Запись</string>
+    <string name="ax_dynamic_bar_done">Готово</string>
+    <string name="ax_dynamic_bar_ringing">Звонит</string>
+    <string name="ax_dynamic_bar_running">Выполняется</string>
+    <string name="ax_dynamic_bar_on"> ВКЛ.</string>
+    <string name="ax_dynamic_bar_recents">Недавние</string>
+    <string name="ax_dynamic_bar_kill_app">Закрыть приложение</string>
+    <string name="ax_dynamic_bar_unlocked">Разблокировано</string>
+    <string name="ax_dynamic_bar_device_unlocked">Устройство разблокировано</string>
+    <string name="ax_dynamic_bar_progress">Прогресс</string>
+    <string name="ax_dynamic_bar_casting_to">Трансляция на</string>
+    <string name="ax_dynamic_bar_camera_mic">Камера и микрофон</string>
+    <string name="ax_dynamic_bar_camera">Камера</string>
+    <string name="ax_dynamic_bar_microphone">Микрофон</string>
+    <string name="ax_dynamic_bar_camera_mic_short">Камера и микр.</string>
+    <string name="ax_dynamic_bar_hotspot_devices"><xliff:g id="count" example="3">%d</xliff:g> устр.</string>
+    <string name="ax_dynamic_bar_wireless_charging">Беспроводная зарядка</string>
+    <string name="ax_dynamic_bar_until_full">до полной</string>
+    <string name="ax_dynamic_bar_battery_saver">Энергосбережение</string>
+    <string name="ax_dynamic_bar_call">Вызов</string>
+    <string name="ax_dynamic_bar_incoming_call">Входящий вызов</string>
+    <string name="ax_dynamic_bar_connected">Подключено</string>
+    <string name="ax_dynamic_bar_disconnect">Отключить</string>
+    <string name="ax_dynamic_bar_no_devices">Нет устройств</string>
+    <string name="ax_dynamic_bar_one_device_connected">Подключено 1 устройство</string>
+    <string name="ax_dynamic_bar_devices_connected">Подключено устройств: <xliff:g id="count" example="3">%d</xliff:g></string>
+    <string name="ax_dynamic_bar_vpn_connected">VPN подключен</string>
+    <string name="ax_dynamic_bar_secured">Защищено</string>
+    <string name="ax_dynamic_bar_connecting">Подключение\u2026</string>
+    <string name="ax_dynamic_bar_one_device">1 устройство</string>
+    <string name="ax_dynamic_bar_bluetooth_device">Bluetooth-устройство</string>
+    <string name="ax_dynamic_bar_left_earbud">Левый наушник</string>
+    <string name="ax_dynamic_bar_right_earbud">Правый наушник</string>
+    <string name="ax_dynamic_bar_earbuds_case">Кейс</string>
+    <string name="ax_dynamic_bar_apps_count"><xliff:g id="count" example="2">%d</xliff:g> прил.</string>
+    <string name="ax_dynamic_bar_just_now">Только что</string>
+    <string name="ax_dynamic_bar_mins_ago"><xliff:g id="count" example="5">%d</xliff:g>м назад</string>
+    <string name="ax_dynamic_bar_hours_ago"><xliff:g id="count" example="2">%d</xliff:g>ч назад</string>
+    <string name="ax_dynamic_bar_days_ago"><xliff:g id="count" example="3">%d</xliff:g>д назад</string>
+    <string name="ax_dynamic_bar_weeks_ago"><xliff:g id="count" example="1">%d</xliff:g>нед. назад</string>
+    <string name="ax_dynamic_bar_resume">Возобновить</string>
+    <string name="ax_dynamic_bar_clipboard">Буфер обмена</string>
+    <string name="ax_dynamic_bar_previous">Предыдущий</string>
+    <string name="ax_dynamic_bar_next">Следующий</string>
+    <string name="ax_dynamic_bar_shuffle">Перемешать</string>
+    <string name="ax_dynamic_bar_output">Вывод</string>
+    <string name="ax_dynamic_bar_rec_short">Запись</string>
+    <string name="ax_dynamic_bar_cast_short">Трансляция</string>
+    <string name="ax_dynamic_bar_active">Активно</string>
+    <string name="ax_dynamic_bar_biometric">Биометрия</string>
+    <string name="ax_dynamic_bar_trust">Доверие</string>
+    <string name="ax_dynamic_bar_alignment">Выравнивание</string>
+    <string name="ax_dynamic_bar_cam_short">Кам.</string>
+    <string name="ax_dynamic_bar_mic_short">Микр.</string>
+    <string name="ax_dynamic_bar_recent_apps">Недавние приложения</string>
+    <string name="ax_dynamic_bar_count_running">запущено: <xliff:g id="count" example="3">%d</xliff:g></string>
+    <string name="ax_dynamic_bar_sports_vs">против</string>
+    <string name="ax_dynamic_bar_sports_live">ПРЯМОЙ ЭФИР</string>
+    <string name="ax_dynamic_bar_sports_final">Матч окончен</string>
+    <string name="ax_dynamic_bar_sports_halftime">Перерыв</string>
+    <string name="ax_dynamic_bar_sports_upcoming">Предстоящий</string>
+    <string name="ax_dynamic_bar_notification">Уведомление</string>
+    <string name="ax_dynamic_bar_sensitive_content">Конфиденциальное содержимое</string>
+
+    <!-- Screenshot -->
+    <string name="quick_settings_screenshot_label">Снимок экрана</string>
+
+    <!-- Sleep Mode -->
+    <string name="quick_settings_sleep_mode_label">Режим сна</string>
+
+    <!-- Wifi Standard. -->
+    <string name="status_bar_wifi_standard">Стандарт Wi-Fi</string>
+
+    <!-- Essential Notifications -->
+    <string name="essential_notifications_title">Важные</string>
+    <string name="essential_notifications_summary">Важные сообщения и оповещения</string>
+
+    <!-- Smart Pixels -->
+    <string name="quick_settings_smart_pixels_label">Smart Pixels</string>
+    <string name="quick_settings_smart_pixels_on">Вкл.</string>
+    <string name="quick_settings_smart_pixels_off">Выкл.</string>
+    <string name="smart_pixels_percent_label">Процент пикселей</string>
+    <string name="smart_pixels_percent_format"><xliff:g id="percent" example="25">%d</xliff:g>%%</string>
+
+    <!-- Autobrightness tile -->
+    <string name="quick_settings_autobrightness_label">Автояркость</string>
+
+    <!-- USB Mode Picker -->
+    <string name="usb_mode_picker_title">Выберите режим USB</string>
+    <string name="usb_mode_file_transfer">Передача файлов</string>
+    <string name="usb_mode_tethering">USB-модем</string>
+    <string name="usb_mode_midi">MIDI</string>
+    <string name="usb_mode_photo_transfer">Передача фото и видео</string>
+    <string name="usb_mode_webcam">Веб-камера USB</string>
+    <string name="usb_mode_charging_only">Только зарядка</string>
+    <string name="usb_charging_status">Включена зарядка по USB</string>
+
+    <!-- Toast shown when the memory clean quick tile is tapped -->
+    <string name="quick_settings_memory_cleaned_toast">Память очищена</string>
+
+    <!-- Dynamic island -->
+    <string name="dynamic_island_event_open">Открыть</string>
+    <string name="dynamic_island_event_charging">Зарядка</string>
+    <string name="dynamic_island_event_wireless_charging">Беспроводная зарядка</string>
+    <string name="dynamic_island_charging_current">Ток</string>
+    <string name="dynamic_island_charging_power">Мощность</string>
+    <string name="dynamic_island_charging_voltage">Напряжение</string>
+    <string name="dynamic_island_charging_temperature">Температура</string>
+    <string name="dynamic_island_event_battery_saver">Энергосбережение</string>
+    <string name="dynamic_island_event_unlocked">Разблокировано</string>
+    <string name="dynamic_island_event_disconnect">Отключить</string>
+    <string name="dynamic_island_bluetooth_left_earbud">Левый наушник</string>
+    <string name="dynamic_island_bluetooth_right_earbud">Правый наушник</string>
+    <string name="dynamic_island_bluetooth_case">Кейс</string>
+    <string name="dynamic_island_event_hotspot">Точка доступа</string>
+    <string name="dynamic_island_event_connected_devices">Подключенных устройств: %1$d</string>
+    <string name="dynamic_island_event_vpn">VPN</string>
+    <string name="dynamic_island_event_connected">Подключено</string>
+    <string name="dynamic_island_event_connecting">Подключение</string>
+    <string name="dynamic_island_event_sound">Звуковой режим</string>
+    <string name="dynamic_island_event_ring">Звонок</string>
+    <string name="dynamic_island_event_vibrate">Вибрация</string>
+    <string name="dynamic_island_event_silent">Без звука</string>
+    <string name="dynamic_island_event_call">Вызов</string>
+    <string name="dynamic_island_incoming_call">Входящий вызов</string>
+    <string name="dynamic_island_open_call">Открыть вызов</string>
+    <string name="dynamic_island_event_timer">Таймер</string>
+    <string name="dynamic_island_event_recording">Аудиозапись</string>
+    <string name="dynamic_island_event_paused">Приостановлено</string>
+    <string name="dynamic_island_event_saved">Сохранено</string>
+    <string name="lunaris_qs_tile_folder">Папка плиток</string>
+    <string name="lunaris_qs_folder_open">Открыть папку плиток</string>
+    <string name="lunaris_qs_folder_edit">Изменить папку плиток</string>
+    <string name="lunaris_qs_folder_rotate_horizontal">Сделать папку горизонтальной</string>
+    <string name="lunaris_qs_folder_rotate_vertical">Сделать папку вертикальной</string>
+    <string name="lunaris_qs_folder_hint">Выберите до 8 плиток. Большие плитки можно использовать прямо из превью папки.</string>
+    <string name="lunaris_qs_folder_count">%1$d из %2$d плиток</string>
+    <string name="lunaris_qs_folder_limit">Максимум 2 папки на панель</string>
+    <string name="lunaris_qs_folder_empty">Добавьте плитки через редактор быстрых настроек</string>
+    <string name="lunaris_qs_folder_shape_panel">Использовать форму панели</string>
+    <string name="lunaris_qs_folder_resize_hint">Выберите плитку, затем перетащите ее угол для изменения размера. Нажмите на угол, чтобы изменить ширину.</string>
+    <string name="lockscreen_app_shortcut_start">Приложение экрана блокировки 1</string>
+    <string name="lockscreen_app_shortcut_end">Приложение экрана блокировки 2</string>
+    <string name="lockscreen_app_open">Открыть <xliff:g id="app_name" example="Calculator">%1$s</xliff:g></string>
+    <string name="lockscreen_app_unlock_to_open">Разблокируйте, чтобы открыть <xliff:g id="app_name" example="Calculator">%1$s</xliff:g></string>
+</resources>

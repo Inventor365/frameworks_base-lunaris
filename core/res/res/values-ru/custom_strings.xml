@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+/* //device/apps/common/assets/res/any/strings.xml
+**
+** Copyright 2006, The Android Open Source Project
+**
+** Licensed under the Apache License, Version 2.0 (the "License");
+** you may not use this file except in compliance with the License.
+** You may obtain a copy of the License at
+**
+**     http://www.apache.org/licenses/LICENSE-2.0
+**
+** Unless required by applicable law or agreed to in writing, software
+** distributed under the License is distributed on an "AS IS" BASIS,
+** WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+** See the License for the specific language governing permissions and
+** limitations under the License.
+*/
+-->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+
+    <!-- Title of the warning shown just before a low-battery shutdown. [CHAR LIMIT=NONE] -->
+    <string name="low_battery_shutdown_title">Критически низкий заряд батареи</string>
+    <!-- Low-battery shutdown warning. The number is the remaining battery percentage. [CHAR LIMIT=NONE] -->
+    <string name="low_battery_shutdown_message">Осталось %1$d%% заряда батареи. Устройство выключится через 15 секунд.\n\nПодключите зарядное устройство сейчас.</string>
+    <!-- Dismisses the low-battery shutdown warning so the user can connect a charger. [CHAR LIMIT=30] -->
+    <string name="low_battery_connect_charger">Подключить зарядное устройство</string>
+    <!-- Immediately shuts down the device from the low-battery warning. [CHAR LIMIT=30] -->
+    <string name="low_battery_shutdown_now">Выключить сейчас</string>
+    <!-- Title of the critical battery warning. [CHAR LIMIT=NONE] -->
+    <string name="critical_battery_warning_title">Батарея разряжена</string>
+    <!-- Critical battery warning. The number is the remaining battery percentage. [CHAR LIMIT=NONE] -->
+    <string name="critical_battery_warning_message">Осталось %1$d%% заряда батареи. Подключите зарядное устройство, чтобы устройство не выключилось.</string>
+    <!-- Opens Battery Saver settings from the critical battery warning. [CHAR LIMIT=30] -->
+    <string name="low_battery_saver">Экономия заряда</string>
+</resources>

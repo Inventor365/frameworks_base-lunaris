@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 VoltageOS
+
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+
+          http://www.apache.org/licenses/LICENSE-2.0
+
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License.
+-->
+<resources>
+    <string name="app_name">Резервное копирование данных</string>
+    <string name="tab_apps">Приложения</string>
+    <string name="tab_backups">Копии</string>
+    <string name="navigate_back">Назад</string>
+    <string name="refresh">Обновить</string>
+    <string name="retry">Повторить</string>
+    <string name="cancel">Отмена</string>
+    <string name="restore">Восстановить</string>
+    <string name="verify">Проверить</string>
+    <string name="delete">Удалить</string>
+    <string name="action_back_up">Создать копию</string>
+    <string name="action_select_all">Выбрать все</string>
+    <string name="action_select_results">Выбрать найденное</string>
+    <string name="action_clear">Снять выбор</string>
+    <string name="choose_apps">Выбор приложений</string>
+    <string name="swift_import">Импорт из Swift Backup</string>
+    <string name="swift_export">Экспорт в Swift Backup</string>
+    <string name="swift_choose_folder">Выбрать папку</string>
+    <string name="swift_select_version">Выберите папку одного приложения и одной версии резервной копии, содержащую файлы .app, .dat и сопутствующие файлы.</string>
+    <string name="swift_import_help">Выберите папку версии резервной копии одного приложения из Swift Backup. Поддерживаются гостевые копии без пользовательского пароля и незашифрованные копии. Разрешения и особые настройки не импортируются. После импорта выберите «Восстановить» в библиотеке.</string>
+    <string name="swift_export_help">Выберите локальную папку в хранилище Swift Backup. Будет создана новая версия резервной копии приложения для гостевого режима Swift. Экспортируемые файлы не защищены паролем. Разрешения и особые настройки не экспортируются.</string>
+    <string name="swift_import_complete">Резервная копия Swift импортирована. Нажмите «Восстановить», чтобы восстановить приложение.</string>
+    <string name="swift_choose_file">Выбрать файл</string>
+    <string name="swift_system_import_complete">Резервная копия Swift импортирована. Нажмите «Восстановить» в библиотеке.</string>
+    <string name="swift_system_import_help">Выберите файл журнала вызовов (.cls), сообщений (.msg) или Wi-Fi (.wfi) для выбранной категории. Поддерживаются гостевые и незашифрованные резервные копии, включая контейнеры SBA и незашифрованные ZIP-архивы. Копии, привязанные к аккаунту, пользовательские пароли, зашифрованные контейнеры ZIP/7z, корпоративные сети Wi-Fi, WEP, смешанные режимы безопасности Wi-Fi, а также незагруженные MMS и отчёты о доставке не поддерживаются. Неполные или неподдерживаемые MMS пропускаются с отображением отчёта; полные сообщения импортируются. Резервное копирование и восстановление SMS/MMS доступно только владельцу устройства. Импортированные копии не защищены кодовой фразой. Импорт добавляет копию в библиотеку — выберите «Восстановить», чтобы применить её.</string>
+    <string name="swift_export_complete">Экспорт завершён. Обновите локальные копии в Swift Backup в гостевом режиме.</string>
+
+    <string name="backup_headline">Сохраните важное</string>
+    <string name="backup_subheadline">Сохраняйте приложения, сообщения, историю звонков и сети Wi-Fi.</string>
+    <string name="system_data">Системные данные</string>
+    <string name="system_calls">Журнал вызовов</string>
+    <string name="system_messages">Сообщения</string>
+    <string name="system_wifi">Wi-Fi</string>
+    <string name="system_calls_help">История звонков текущего пользователя. Записи голосовой почты не включаются.</string>
+    <string name="system_messages_help">SMS и загруженные MMS (включая вложения и черновики) для владельца устройства. Незагруженные MMS, отчёты о доставке, RCS и сообщения из мессенджеров не включаются.</string>
+    <string name="system_wifi_help">Сохранённые сети и пароли, поддерживаемые резервным копированием Android. Корпоративные сети и сети Passpoint не включаются.</string>
+    <string name="system_retention_label">Количество хранимых версий для категории</string>
+    <string name="system_backup_title">Создание копии системных данных</string>
+    <string name="system_restore_title">Восстановление системных данных</string>
+    <string name="system_restore_complete">Системные данные восстановлены. Существующие записи сохранены.</string>
+    <string name="system_restore_message">Сохранённые записи будут объединены с данными текущего пользователя, дубликаты будут пропущены. Сообщения, ожидающие отправки, восстановятся как неотправленные или черновики. При отмене уже восстановленные записи останутся.</string>
+    <string name="system_wifi_restore_message">Восстановление сохранённых сетей Wi-Fi и паролей для текущего пользователя. Резервные копии Android могут обновлять совпадающие сохранённые сети; импорт из Swift сохраняет существующие сети. Android применяет восстановление Wi-Fi асинхронно — проверьте сохранённые сети позже.</string>
+    <string name="library_headline">Ваши копии</string>
+    <string name="library_subheadline">Всё, что вы сохранили, готово к восстановлению.</string>
+    <string name="selection_label">ГОТОВО К КОПИРОВАНИЮ</string>
+    <string name="summary_empty_count">Выберите приложения</string>
+    <string name="summary_empty_size">Выберите приложения, которые хотите сохранить.</string>
+    <string name="summary_size">Выбрано около %1$s</string>
+    <string name="library_summary_label">СОХРАНЕНО НА УСТРОЙСТВЕ</string>
+    <string name="library_summary_size">%1$s в библиотеке копий</string>
+    <string name="search_apps">Поиск приложений</string>
+    <string name="search_backups">Поиск копий</string>
+    <string name="clear_search">Очистить поиск</string>
+    <string name="app_size_version">%1$s · v%2$s</string>
+    <string name="backup_version">v%1$s</string>
+    <string name="size_unknown">Размер недоступен</string>
+    <string name="backup_incomplete">Неполная копия</string>
+    <string name="show_contents">Содержимое копии</string>
+    <string name="hide_contents">Скрыть содержимое</string>
+    <string name="delete_named_backup">Удалить копию %1$s</string>
+    <plurals name="app_count">
+        <item quantity="one">%d приложение</item>
+        <item quantity="few">%d приложения</item>
+        <item quantity="many">%d приложений</item>
+        <item quantity="other">%d приложения</item>
+    </plurals>
+    <plurals name="selected_count">
+        <item quantity="one">Выбрано %d приложение</item>
+        <item quantity="few">Выбрано %d приложения</item>
+        <item quantity="many">Выбрано %d приложений</item>
+        <item quantity="other">Выбрано %d приложения</item>
+    </plurals>
+    <plurals name="backup_count">
+        <item quantity="one">%d копия</item>
+        <item quantity="few">%d копии</item>
+        <item quantity="many">%d копий</item>
+        <item quantity="other">%d копии</item>
+    </plurals>
+    <plurals name="backup_action_count">
+        <item quantity="one">Создать копию %d приложения</item>
+        <item quantity="few">Создать копию %d приложений</item>
+        <item quantity="many">Создать копию %d приложений</item>
+        <item quantity="other">Создать копию %d приложения</item>
+    </plurals>
+
+    <string name="loading_apps">Поиск приложений…</string>
+    <string name="loading_backups">Открытие библиотеки…</string>
+    <string name="load_failed_title">Не удалось загрузить библиотеку</string>
+    <string name="load_failed_message">Обновите, чтобы попробовать снова загрузить приложения и копии.</string>
+    <string name="no_apps_title">Нет приложений для копирования</string>
+    <string name="no_apps_message">Здесь появятся приложения, доступные для резервного копирования.</string>
+    <string name="no_backups_title">Копий пока нет</string>
+    <string name="no_backups_message">Создайте первую резервную копию приложения — она появится здесь и будет готова в любой момент.</string>
+    <string name="no_results_title">Совпадений пока нет</string>
+    <string name="no_results_message">Попробуйте другое название приложения или имя пакета.</string>
+
+    <string name="backup_options_title">Создание копии</string>
+    <string name="section_include">Что включить</string>
+    <string name="comp_apk">Приложение (APK)</string>
+    <string name="comp_app_data">Данные приложения</string>
+    <string name="comp_de_data">Защищённые данные</string>
+    <string name="comp_external">Внешние файлы</string>
+    <string name="select_one_component">Выберите хотя бы один компонент.</string>
+    <string name="components_helper">Разрешения и настройки приложения включаются автоматически.</string>
+    <string name="chip_exclude_cache">Пропускать кэш</string>
+    <string name="exclude_cache_helper">Не сохранять временные файлы.</string>
+    <string name="section_encryption">Защита данных</string>
+    <string name="passphrase_optional">Кодовая фраза (необязательно)</string>
+    <string name="passphrase_label">Кодовая фраза</string>
+    <string name="show_passphrase">Показать кодовую фразу</string>
+    <string name="hide_passphrase">Скрыть кодовую фразу</string>
+    <string name="encryption_helper">Добавьте кодовую фразу, чтобы зашифровать эту копию. Она понадобится для восстановления.</string>
+    <string name="section_retention">История копий</string>
+    <string name="retention_label">Количество хранимых версий на приложение</string>
+    <string name="retention_helper">Оставьте пустым или введите 0, чтобы хранить все версии. Более старые копии сверх этого лимита удаляются после успешного создания новой копии.</string>
+    <string name="retention_invalid">Введите целое число от 0 до 2147483647.</string>
+    <string name="backup_location">Сохраняется в папке AppDataBackup во внутреннем хранилище.</string>
+
+    <string name="confirm_restore_title">Восстановить %1$s?</string>
+    <string name="confirm_restore_message">Выбранные компоненты будут восстановлены: приложение переустановится, если включён APK, а включённые данные приложения будут заменены. На время восстановления приложение будет остановлено.</string>
+    <string name="confirm_verify_title">Проверить %1$s?</string>
+    <string name="confirm_verify_message">Проверить, что эта копия полная и доступна для чтения.</string>
+    <string name="confirm_delete_title">Удалить копию?</string>
+    <string name="confirm_delete_message">Удалить эту копию %1$s? Это действие нельзя отменить.</string>
+    <string name="encrypted_backup_message">Эта копия зашифрована. Введите кодовую фразу, использованную при её создании.</string>
+    <string name="content_includes">Включает: %1$s</string>
+    <string name="content_apk">Приложение (APK)</string>
+    <string name="content_app_data">Данные приложения</string>
+    <string name="content_device_data">Защищённые данные</string>
+    <string name="content_external">Внешние файлы</string>
+    <string name="content_permissions">Разрешения и настройки</string>
+    <string name="content_encrypted">Зашифровано</string>
+
+    <string name="progress_backup_title">Создание копий приложений</string>
+    <string name="progress_restore_title">Восстановление приложения</string>
+    <string name="progress_verify_title">Проверка копии</string>
+    <string name="progress_delete_title">Удаление копии</string>
+    <string name="progress_preparing">Подготовка…</string>
+    <string name="progress_cancelling">Отмена…</string>
+    <string name="progress_installing">Установка %1$s…</string>
+    <string name="progress_restoring_data">Восстановление данных для %1$s…</string>
+    <string name="progress_app_count">Обработано объектов: %1$d из %2$d</string>
+    <string name="backup_complete">Резервное копирование завершено</string>
+    <string name="restore_complete">Восстановление завершено. Приложение можно снова открыть.</string>
+    <string name="backup_cancelled">Копирование отменено</string>
+    <string name="restore_cancelled">Восстановление отменено</string>
+    <string name="operation_cancelled">Операция отменена</string>
+    <string name="operation_failed">Не удалось выполнить операцию. Повторите попытку.</string>
+    <string name="operation_partial">Завершено с ошибками: %1$s</string>
+    <string name="operation_error">Не удалось выполнить операцию: %1$s</string>
+    <string name="cancel_failed">Не удалось отменить. Повторите попытку.</string>
+    <string name="verify_valid">Копия проверена и готова к восстановлению</string>
+    <string name="verify_failed">Ошибка проверки копии: %1$s</string>
+    <string name="delete_complete">Копия удалена</string>
+    <string name="delete_failed">Не удалось удалить эту копию. Повторите попытку.</string>
+</resources>

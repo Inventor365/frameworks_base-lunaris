@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2024-2026 Lunaris AOSP -->
+<resources>
+    <string name="lunaris_bar_auto_brightness">Адаптивная яркость</string>
+    <string name="lunaris_bar_barcode_error">Это содержимое невозможно закодировать в выбранном формате.</string>
+    <string name="lunaris_bar_charging">Зарядка</string>
+    <string name="lunaris_bar_minutes_value">%1$d мин</string>
+    <string name="lunaris_bar_no_shortcuts">Добавьте приложения, контакты или действия в настройках LunarisBar.</string>
+    <string name="lunaris_bar_off">Выкл.</string>
+    <string name="lunaris_bar_on">Вкл.</string>
+    <string name="lunaris_bar_on_battery">От батареи</string>
+    <string name="lunaris_bar_open">Открыть</string>
+    <string name="lunaris_bar_start_timer">Запустить таймер</string>
+    <string name="lunaris_bar_title">LunarisBar</string>
+    <string name="lunaris_bar_widget_unavailable">Этот виджет недоступен. Добавьте его заново в настройках LunarisBar.</string>
+    <string name="lunaris_bar_screen_sharing">Трансляция экрана</string>
+    <string name="lunaris_bar_privacy">Камера и микрофон</string>
+    <string name="lunaris_bar_privacy_settings">Настройки конфиденциальности</string>
+    <string name="lunaris_bar_battery_settings">Настройки батареи</string>
+    <string name="lunaris_bar_settings">Настройки</string>
+    <string name="lunaris_bar_answer">Ответить</string>
+    <string name="lunaris_bar_end_call">Завершить вызов</string>
+    <string name="lunaris_bar_reply">Ответить</string>
+    <string name="lunaris_bar_send_reply">Отправить ответ</string>
+    <plurals name="lunaris_bar_notification_count_a11y">
+        <item quantity="one">%1$d уведомление</item>
+        <item quantity="few">%1$d уведомления</item>
+        <item quantity="many">%1$d уведомлений</item>
+        <item quantity="other">%1$d уведомления</item>
+    </plurals>
+    <string name="lunaris_bar_swipe_dismiss">Смахните, чтобы закрыть</string>
+    <string name="lunaris_bar_night_colors">Изменить цвета тёмной темы</string>
+    <string name="lunaris_bar_palette_day">Палитра светлой темы</string>
+    <string name="lunaris_bar_palette_night">Палитра тёмной темы</string>
+    <string name="lunaris_bar_media_favorite">Избранное</string>
+    <string name="lunaris_bar_media_output">Вывод звука</string>
+</resources>
