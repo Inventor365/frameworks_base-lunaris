@@ -31,8 +31,9 @@ import java.lang.reflect.Method;
 /**
  * Smart ROM-level bootstrap for built-in PixelLauncherEnhanced mods without LSPosed.
  *
- * <p>Activates strictly in {@code com.google.android.apps.nexuslauncher}'s main process and
- * only when Pixel Launcher is selected in QuickSwitch ({@code persist.sys.default_launcher == 1}).
+ * <p>Activates strictly in the active QuickSwitch launcher's main process:
+ * {@code com.google.android.apps.nexuslauncher} when {@code persist.sys.default_launcher == 1},
+ * or {@code com.android.launcher3} (Lunaris Launcher) when {@code persist.sys.default_launcher == 0}.
  * All other processes exit immediately without loading any hook runtime classes.
  *
  * @hide
@@ -40,6 +41,7 @@ import java.lang.reflect.Method;
 public final class PixelLauncherHookBootstrap {
     private static final String TAG = "PixelLauncherHook";
     private static final String PIXEL_LAUNCHER_PACKAGE = "com.google.android.apps.nexuslauncher";
+    private static final String LAUNCHER3_PACKAGE = "com.android.launcher3";
     private static final String PLE_PACKAGE = "com.drdisagree.pixellauncherenhanced";
     private static final String RUNTIME_JAR = "/system_ext/framework/ple-hook-runtime.jar";
     private static final String ENTRY_CLASS = "com.lunaris.ple.runtime.PixelLauncherHookEntry";
@@ -58,20 +60,27 @@ public final class PixelLauncherHookBootstrap {
         if (targetAppInfo == null || processName == null) {
             return;
         }
-        // Zero-cost fast path for all non-Pixel-Launcher processes and child processes.
-        if (!PIXEL_LAUNCHER_PACKAGE.equals(targetAppInfo.packageName)
-                || !PIXEL_LAUNCHER_PACKAGE.equals(processName)) {
+        final String pkg = targetAppInfo.packageName;
+        // Zero-cost fast path for all non-launcher processes and child processes.
+        if (!pkg.equals(processName)
+                || (!PIXEL_LAUNCHER_PACKAGE.equals(pkg) && !LAUNCHER3_PACKAGE.equals(pkg))) {
             return;
         }
         if (Process.isIsolated() || sAttempted) {
             return;
         }
-        // Smart detection: apply enhancements ONLY when Pixel Launcher is the selected launcher.
-        if (SystemProperties.getInt(QUICKSWITCH_PROP, 0) != QUICKSWITCH_PIXEL_LAUNCHER) {
-            Log.i(TAG, "Skipping PixelLauncherEnhanced hooks: Pixel Launcher is not selected");
+        // Smart detection: apply enhancements ONLY in the currently selected QuickSwitch launcher.
+        final String expectedPackage =
+                SystemProperties.getInt(QUICKSWITCH_PROP, 0) == QUICKSWITCH_PIXEL_LAUNCHER
+                        ? PIXEL_LAUNCHER_PACKAGE
+                        : LAUNCHER3_PACKAGE;
+        if (!expectedPackage.equals(pkg)) {
+            Log.i(TAG, "Skipping PixelLauncherEnhanced hooks for " + pkg
+                    + ": active QuickSwitch launcher is " + expectedPackage);
             return;
         }
         sAttempted = true;
+
 
         try {
             File runtimeJar = new File(RUNTIME_JAR);
