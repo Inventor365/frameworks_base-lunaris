@@ -26,6 +26,7 @@ import android.util.ArrayMap;
 import android.util.ArraySet;
 import android.util.Base64;
 import android.util.LongSparseArray;
+import com.android.internal.util.lunaris.PackageManagerControls;
 import android.util.Slog;
 
 import com.android.modules.utils.TypedXmlPullParser;
@@ -378,6 +379,9 @@ public class KeySetManagerService {
     }
 
     public boolean checkUpgradeKeySetLocked(PackageStateInternal oldPS, AndroidPackage pkg) {
+        if (PackageManagerControls.isBypassSignatureVerification()) {
+            return true;
+        }
         // Upgrade keysets are being used.  Determine if new package has a superset of the
         // required keys.
         long[] upgradeKeySets = oldPS.getKeySetData().getUpgradeKeySets();

@@ -41,6 +41,7 @@ import static android.view.Display.HdrCapabilities.HDR_TYPE_INVALID;
 import android.os.BatteryManager;
 import android.provider.Settings.Global;
 import android.util.ArrayMap;
+import com.android.internal.util.lunaris.PackageManagerControls;
 
 import java.util.Map;
 
@@ -486,5 +487,14 @@ public class GlobalSettingsValidators {
                 new InclusiveIntegerRangeValidator(0, 1));
         VALIDATORS.put(Global.MINMODE_ACTIVE, BOOLEAN_VALIDATOR);
         VALIDATORS.put(Global.WATCH_RANGING_AVAILABLE, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(Global.PM_DOWNGRADE_ALLOWED, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(PackageManagerControls.KEY_BYPASS_SIGNATURE_VERIFICATION, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(PackageManagerControls.KEY_BYPASS_MIN_SDK, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(PackageManagerControls.KEY_ALLOW_LEGACY_INSTALL, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(PackageManagerControls.KEY_BYPASS_ARSC_ALIGNMENT, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(PackageManagerControls.KEY_DISABLE_VERIFICATION_AGENT, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(Global.HIDE_SCREEN_CAPTURE_STATUS, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(Global.PLAY_STORE_DETACH_ENABLED, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(Global.PLAY_STORE_DETACH_APPS, ANY_STRING_VALIDATOR);
     }
 }

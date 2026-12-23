@@ -152,6 +152,7 @@ import android.util.ArraySet;
 import android.util.EventLog;
 import android.util.ExceptionUtils;
 import android.util.IntArray;
+import com.android.internal.util.lunaris.PackageManagerControls;
 import android.util.Log;
 import android.util.Pair;
 import android.util.Slog;
@@ -1558,7 +1559,8 @@ final class InstallPackageHelper {
         // This helps improve security and privacy as malware can target older SDK versions
         // to avoid enforcement of new API behavior.
         boolean bypassLowTargetSdkBlock =
-                ((installFlags & PackageManager.INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK) != 0);
+                ((installFlags & PackageManager.INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK) != 0)
+                        || PackageManagerControls.isAllowLegacyInstall();
 
         // Skip enforcement when the testOnly flag is set
         if (!bypassLowTargetSdkBlock && parsedPackage.isTestOnly()) {

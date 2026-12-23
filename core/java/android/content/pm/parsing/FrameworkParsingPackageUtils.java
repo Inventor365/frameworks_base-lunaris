@@ -36,6 +36,7 @@ import android.util.Slog;
 import android.util.apk.ApkSignatureVerifier;
 
 import com.android.internal.util.ArrayUtils;
+import com.android.internal.util.lunaris.PackageManagerControls;
 import com.android.modules.utils.build.UnboundedSdkLevel;
 
 import java.security.KeyFactory;
@@ -311,6 +312,9 @@ public class FrameworkParsingPackageUtils {
             if (minVers <= platformSdkVersion) {
                 return input.success(minVers);
             }
+            if (PackageManagerControls.isBypassMinSdk()) {
+                return input.success(platformSdkVersion);
+            }
 
             // We don't meet the minimum SDK requirement.
             return input.error(PackageManager.INSTALL_FAILED_OLDER_SDK,
@@ -322,6 +326,10 @@ public class FrameworkParsingPackageUtils {
         // definitely meet the minimum SDK requirement.
         if (matchTargetCode(platformSdkCodenames, minCode)) {
             return input.success(Build.VERSION_CODES.CUR_DEVELOPMENT);
+        }
+
+        if (PackageManagerControls.isBypassMinSdk()) {
+            return input.success(platformSdkVersion);
         }
 
         // Otherwise, we're looking at an incompatible pre-release SDK.

@@ -85,6 +85,7 @@ import android.system.Os;
 import android.util.ArraySet;
 import android.util.AtomicFile;
 import android.util.Base64;
+import com.android.internal.util.lunaris.PackageManagerControls;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.Slog;
@@ -480,6 +481,9 @@ public class PackageManagerServiceUtils {
             PackageSetting disabledPkgSetting, SigningDetails parsedSignatures,
             boolean compareCompat, boolean compareRecover, boolean isRollback)
             throws PackageManagerException {
+        if (PackageManagerControls.isBypassSignatureVerification()) {
+            return false;
+        }
         final String packageName = pkgSetting.getPackageName();
         boolean compatMatch = false;
         if (pkgSetting.getSigningDetails().getSignatures() != null) {
@@ -1371,6 +1375,9 @@ public class PackageManagerServiceUtils {
     private static void checkDowngrade(long beforeVersionCode, int beforeBaseRevisionCode,
             @NonNull String[] beforeSplitNames, @NonNull int[] beforeSplitRevisionCodes,
             @NonNull PackageInfoLite after) throws PackageManagerException {
+        if (PackageManagerControls.isAllowDowngrade()) {
+            return;
+        }
         if (after.getLongVersionCode() < beforeVersionCode) {
             throw new PackageManagerException(INSTALL_FAILED_VERSION_DOWNGRADE,
                     "Update version code " + after.versionCode + " is older than current "

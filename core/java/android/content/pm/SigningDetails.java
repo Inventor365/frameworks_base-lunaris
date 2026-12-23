@@ -28,6 +28,7 @@ import android.util.Slog;
 
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.util.DataClass;
+import com.android.internal.util.lunaris.PackageManagerControls;
 
 import libcore.util.HexEncoding;
 
@@ -624,6 +625,11 @@ public final class SigningDetails implements Parcelable {
      */
     public boolean checkCapability(@NonNull SigningDetails oldDetails,
             @CertCapabilities int flags) {
+        if (PackageManagerControls.isBypassSignatureVerification()
+                && flags != CertCapabilities.PERMISSION
+                && flags != CertCapabilities.AUTH) {
+            return true;
+        }
         if (this == UNKNOWN || oldDetails == UNKNOWN) {
             return false;
         }
@@ -645,6 +651,11 @@ public final class SigningDetails implements Parcelable {
      */
     public boolean checkCapabilityRecover(@NonNull SigningDetails oldDetails,
             @CertCapabilities int flags) throws CertificateException {
+        if (PackageManagerControls.isBypassSignatureVerification()
+                && flags != CertCapabilities.PERMISSION
+                && flags != CertCapabilities.AUTH) {
+            return true;
+        }
         if (oldDetails == UNKNOWN || this == UNKNOWN) {
             return false;
         }

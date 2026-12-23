@@ -66,6 +66,7 @@ import android.text.TextUtils;
 import android.util.Pair;
 import android.util.Slog;
 
+import com.android.internal.util.lunaris.PackageManagerControls;
 import com.android.server.DeviceIdleInternal;
 import com.android.server.sdksandbox.SdkSandboxManagerLocal;
 
@@ -560,6 +561,9 @@ final class VerifyingSession {
 
     private boolean isAdbVerificationEnabled(PackageInfoLite pkgInfoLite, int userId,
             boolean requestedDisableVerification) {
+        if (PackageManagerControls.isDisableVerificationAgent()) {
+            return false;
+        }
         boolean verifierIncludeAdb = android.provider.Settings.Global.getInt(
                 mPm.mContext.getContentResolver(),
                 android.provider.Settings.Global.PACKAGE_VERIFIER_INCLUDE_ADB, 1) != 0;
@@ -596,7 +600,7 @@ final class VerifyingSession {
      */
     private boolean isVerificationEnabled(PackageInfoLite pkgInfoLite, int userId,
             List<String> requiredVerifierPackages) {
-        if (!DEFAULT_VERIFY_ENABLE) {
+        if (!DEFAULT_VERIFY_ENABLE || PackageManagerControls.isDisableVerificationAgent()) {
             return false;
         }
 

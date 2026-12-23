@@ -72,6 +72,7 @@ import android.util.ArrayMap;
 import android.util.ArraySet;
 import android.util.Log;
 import android.util.Pair;
+import com.android.internal.util.lunaris.PackageManagerControls;
 import android.util.Slog;
 import android.util.apk.ApkSignatureVerifier;
 import android.util.jar.StrictJarFile;
@@ -774,6 +775,9 @@ final class ScanPackageUtils {
 
     public static void assertMinSignatureSchemeIsValid(AndroidPackage pkg,
             @ParsingPackageUtils.ParseFlags int parseFlags) throws PackageManagerException {
+        if (PackageManagerControls.isBypassSignatureVerification()) {
+            return;
+        }
         int minSignatureSchemeVersion =
                 ApkSignatureVerifier.getMinimumSignatureSchemeVersionForTargetSdk(
                         pkg.getTargetSdkVersion());

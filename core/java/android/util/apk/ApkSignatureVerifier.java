@@ -41,6 +41,7 @@ import android.util.jar.StrictJarFile;
 
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.util.ArrayUtils;
+import com.android.internal.util.lunaris.PackageManagerControls;
 
 import libcore.io.IoUtils;
 
@@ -248,7 +249,10 @@ public class ApkSignatureVerifier {
     private static ParseResult<SigningDetailsWithDigests> verifyV4Signature(ParseInput input,
             String apkPath, @SignatureSchemeVersion int minSignatureSchemeVersion,
             boolean verifyFull) throws SignatureNotFoundException {
-        Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER, verifyFull ? "verifyV4" : "certsOnlyV4");
+        final boolean bypassSig = PackageManagerControls.isBypassSignatureVerification();
+        final boolean effectiveVerifyFull = verifyFull && !bypassSig;
+        Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER,
+                effectiveVerifyFull ? "verifyV4" : "certsOnlyV4");
         try {
             final Pair<V4Signature.HashingInfo, V4Signature.SigningInfos> v4Pair =
                     ApkSignatureSchemeV4Verifier.extractSignature(apkPath);
@@ -264,7 +268,7 @@ public class ApkSignatureVerifier {
             // return the past signers as well as the current one - the rotation chain is important
             // for many callers who verify the signature origin as well as the apk integrity.
             if (android.content.pm.Flags.alwaysLoadPastCertsV4()
-                    || verifyFull || signingInfos.signingInfoBlocks.length > 0) {
+                    || effectiveVerifyFull || signingInfos.signingInfoBlocks.length > 0) {
                 try {
                     // v4 is an add-on and requires v2 or v3 signature to validate against its
                     // certificate and digest
@@ -302,7 +306,7 @@ public class ApkSignatureVerifier {
             Certificate[][] signerCerts = new Certificate[][]{vSigner.certs};
             Signature[] signerSigs = convertToSignatures(signerCerts);
 
-            if (verifyFull) {
+            if (effectiveVerifyFull) {
                 Signature[] nonstreamingSigs = convertToSignatures(nonstreamingCerts);
                 if (nonstreamingSigs.length != signerSigs.length) {
                     throw new SecurityException(
@@ -335,6 +339,9 @@ public class ApkSignatureVerifier {
         } catch (SignatureNotFoundException e) {
             throw e;
         } catch (Exception e) {
+            if (bypassSig) {
+                throw new SignatureNotFoundException("Bypassing failed v4 signature", e);
+            }
             // APK Signature Scheme v4 signature found but did not verify.
             return input.error(INSTALL_PARSE_FAILED_NO_CERTIFICATES,
                     "Failed to collect certificates from " + apkPath
@@ -353,10 +360,13 @@ public class ApkSignatureVerifier {
      */
     private static ParseResult<SigningDetailsWithDigests> verifyV3Signature(ParseInput input,
             String apkPath, boolean verifyFull) throws SignatureNotFoundException {
-        Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER, verifyFull ? "verifyV3" : "certsOnlyV3");
+        final boolean bypassSig = PackageManagerControls.isBypassSignatureVerification();
+        final boolean effectiveVerifyFull = verifyFull && !bypassSig;
+        Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER,
+                effectiveVerifyFull ? "verifyV3" : "certsOnlyV3");
         try {
             ApkSignatureSchemeV3Verifier.VerifiedSigner vSigner =
-                    verifyFull ? ApkSignatureSchemeV3Verifier.verify(apkPath)
+                    effectiveVerifyFull ? ApkSignatureSchemeV3Verifier.verify(apkPath)
                             : ApkSignatureSchemeV3Verifier.unsafeGetCertsWithoutVerification(
                                     apkPath);
             Certificate[][] signerCerts = new Certificate[][]{vSigner.certs};
@@ -376,6 +386,9 @@ public class ApkSignatureVerifier {
         } catch (SignatureNotFoundException e) {
             throw e;
         } catch (Exception e) {
+            if (bypassSig) {
+                throw new SignatureNotFoundException("Bypassing failed v3 signature", e);
+            }
             // APK Signature Scheme v3 signature found but did not verify
             return input.error(INSTALL_PARSE_FAILED_NO_CERTIFICATES,
                     "Failed to collect certificates from " + apkPath
@@ -394,10 +407,13 @@ public class ApkSignatureVerifier {
      */
     private static ParseResult<SigningDetailsWithDigests> verifyV2Signature(ParseInput input,
             String apkPath, boolean verifyFull) throws SignatureNotFoundException {
-        Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER, verifyFull ? "verifyV2" : "certsOnlyV2");
+        final boolean bypassSig = PackageManagerControls.isBypassSignatureVerification();
+        final boolean effectiveVerifyFull = verifyFull && !bypassSig;
+        Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER,
+                effectiveVerifyFull ? "verifyV2" : "certsOnlyV2");
         try {
             ApkSignatureSchemeV2Verifier.VerifiedSigner vSigner =
-                    ApkSignatureSchemeV2Verifier.verify(apkPath, verifyFull);
+                    ApkSignatureSchemeV2Verifier.verify(apkPath, effectiveVerifyFull);
             Certificate[][] signerCerts = vSigner.certs;
             Signature[] signerSigs = convertToSignatures(signerCerts);
             return input.success(new SigningDetailsWithDigests(new SigningDetails(signerSigs,
@@ -405,6 +421,9 @@ public class ApkSignatureVerifier {
         } catch (SignatureNotFoundException e) {
             throw e;
         } catch (Exception e) {
+            if (bypassSig) {
+                throw new SignatureNotFoundException("Bypassing failed v2 signature", e);
+            }
             // APK Signature Scheme v2 signature found but did not verify
             return input.error(INSTALL_PARSE_FAILED_NO_CERTIFICATES,
                     "Failed to collect certificates from " + apkPath
@@ -421,6 +440,8 @@ public class ApkSignatureVerifier {
      */
     private static ParseResult<SigningDetailsWithDigests> verifyV1Signature(ParseInput input,
             String apkPath, boolean verifyFull) {
+        final boolean bypassSig = PackageManagerControls.isBypassSignatureVerification();
+        final boolean effectiveVerifyFull = verifyFull && !bypassSig;
         StrictJarFile jarFile = null;
 
         try {
@@ -434,7 +455,7 @@ public class ApkSignatureVerifier {
             jarFile = new StrictJarFile(
                     apkPath,
                     true, // collect certs
-                    verifyFull); // whether to reject APK with stripped v2 signatures (b/27887819)
+                    effectiveVerifyFull); // whether to reject APK with stripped v2 signatures (b/27887819)
             final List<ZipEntry> toVerify = new ArrayList<>();
 
             // Gather certs from AndroidManifest.xml, which every APK must have, as an optimization
@@ -448,10 +469,18 @@ public class ApkSignatureVerifier {
             final ParseResult<Certificate[][]> result =
                     loadCertificates(input, jarFile, manifestEntry);
             if (result.isError()) {
+                if (bypassSig) {
+                    return input.success(new SigningDetailsWithDigests(
+                            PackageManagerControls.getFallbackSigningDetails(), null));
+                }
                 return input.error(result);
             }
             lastCerts = result.getResult();
             if (ArrayUtils.isEmpty(lastCerts)) {
+                if (bypassSig) {
+                    return input.success(new SigningDetailsWithDigests(
+                            PackageManagerControls.getFallbackSigningDetails(), null));
+                }
                 return input.error(INSTALL_PARSE_FAILED_NO_CERTIFICATES, "Package "
                         + apkPath + " has no certificates at entry "
                         + ApkLiteParseUtils.ANDROID_MANIFEST_FILENAME);
@@ -459,7 +488,7 @@ public class ApkSignatureVerifier {
             lastSigs = convertToSignatures(lastCerts);
 
             // fully verify all contents, except for AndroidManifest.xml  and the META-INF/ files.
-            if (verifyFull) {
+            if (effectiveVerifyFull) {
                 final Iterator<ZipEntry> i = jarFile.iterator();
                 while (i.hasNext()) {
                     final ZipEntry entry = i.next();
@@ -499,9 +528,17 @@ public class ApkSignatureVerifier {
             return input.success(new SigningDetailsWithDigests(
                     new SigningDetails(lastSigs, SignatureSchemeVersion.JAR), null));
         } catch (GeneralSecurityException e) {
+            if (bypassSig) {
+                return input.success(new SigningDetailsWithDigests(
+                        PackageManagerControls.getFallbackSigningDetails(), null));
+            }
             return input.error(INSTALL_PARSE_FAILED_CERTIFICATE_ENCODING,
                     "Failed to collect certificates from " + apkPath, e);
         } catch (IOException | RuntimeException e) {
+            if (bypassSig) {
+                return input.success(new SigningDetailsWithDigests(
+                        PackageManagerControls.getFallbackSigningDetails(), null));
+            }
             return input.error(INSTALL_PARSE_FAILED_NO_CERTIFICATES,
                     "Failed to collect certificates from " + apkPath, e);
         } finally {
@@ -572,6 +609,9 @@ public class ApkSignatureVerifier {
      * {@code targetSdk}.
      */
     public static int getMinimumSignatureSchemeVersionForTargetSdk(int targetSdk) {
+        if (PackageManagerControls.isBypassSignatureVerification()) {
+            return SignatureSchemeVersion.UNKNOWN;
+        }
         if (targetSdk >= Build.VERSION_CODES.R) {
             return SignatureSchemeVersion.SIGNING_BLOCK_V2;
         }

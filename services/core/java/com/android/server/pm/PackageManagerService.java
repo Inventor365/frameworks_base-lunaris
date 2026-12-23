@@ -168,6 +168,7 @@ import android.util.ArrayMap;
 import android.util.ArraySet;
 import android.util.DisplayMetrics;
 import android.util.EventLog;
+import com.android.internal.util.lunaris.PackageManagerControls;
 import android.util.ExceptionUtils;
 import android.util.IntArray;
 import android.util.Log;
@@ -4358,6 +4359,7 @@ public class PackageManagerService implements PackageSender, TestUtilityService 
                 .getUriFor(Secure.INSTANT_APPS_ENABLED), false, co, USER_ALL);
         co.onChange(true);
         PlayStoreDetachPolicy.init(mContext, mHandler);
+        PackageManagerControls.init(mContext, mHandler);
 
         mAppsFilter.onSystemReady(LocalServices.getService(PackageManagerInternal.class));
 

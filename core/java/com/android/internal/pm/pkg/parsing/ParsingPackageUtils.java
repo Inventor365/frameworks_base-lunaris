@@ -81,6 +81,7 @@ import android.util.ArraySet;
 import android.util.AttributeSet;
 import android.util.DisplayMetrics;
 import android.util.Pair;
+import com.android.internal.util.lunaris.PackageManagerControls;
 import android.util.Slog;
 import android.util.SparseArray;
 import android.util.SparseIntArray;
@@ -622,7 +623,8 @@ public class ParsingPackageUtils {
             }
 
             final ParsingPackage pkg = result.getResult();
-            if (assets.containsAllocatedTable()) {
+            if (assets.containsAllocatedTable()
+                    && !PackageManagerControls.isBypassArscAlignment()) {
                 final ParseResult<?> deferResult = input.deferError(
                         "Targeting R+ (version " + Build.VERSION_CODES.R + " and above) requires"
                                 + " the resources.arsc of installed APKs to be stored uncompressed"
