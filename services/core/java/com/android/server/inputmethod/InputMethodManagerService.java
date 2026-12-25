@@ -105,6 +105,7 @@ import android.os.IBinder;
 import android.os.LocaleList;
 import android.os.Looper;
 import android.os.Message;
+import android.os.PowerManagerInternal;
 import android.os.Process;
 import android.os.RemoteException;
 import android.os.ResultReceiver;
@@ -417,6 +418,9 @@ public final class InputMethodManagerService implements IInputMethodManagerImpl.
     final InputMethodDeviceConfigs mInputMethodDeviceConfigs;
 
     private final UserManagerInternal mUserManagerInternal;
+    private static final int IME_OPEN_BOOST_DURATION_MS = 500;
+    @Nullable
+    private final PowerManagerInternal mPowerManagerInternal;
     @MultiUserUnawareField
     private final InputMethodMenuController mMenuController;
 
@@ -1284,6 +1288,7 @@ public final class InputMethodManagerService implements IInputMethodManagerImpl.
             mImePlatformCompatUtils = new ImePlatformCompatUtils();
             mInputMethodDeviceConfigs = new InputMethodDeviceConfigs();
             mUserManagerInternal = LocalServices.getService(UserManagerInternal.class);
+            mPowerManagerInternal = LocalServices.getService(PowerManagerInternal.class);
 
             mSlotIme = mContext.getString(com.android.internal.R.string.status_bar_ime);
 
@@ -3494,6 +3499,10 @@ public final class InputMethodManagerService implements IInputMethodManagerImpl.
                     ImeTracker.PHASE_SERVER_ALREADY_VISIBLE);
             maybeReportToolType(userId);
             return false;
+        }
+        if (mPowerManagerInternal != null && !visibilityStateComputer.isInputShown()) {
+            mPowerManagerInternal.setNamedPowerBoost(
+                    PowerManagerInternal.NAMED_BOOST_IME_OPEN, IME_OPEN_BOOST_DURATION_MS);
         }
         visibilityStateComputer.requestImeVisibility(windowToken, true);
 

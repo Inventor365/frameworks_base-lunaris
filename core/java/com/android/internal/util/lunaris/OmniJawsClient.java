@@ -50,6 +50,7 @@ public class OmniJawsClient {
     public static final Uri WEATHER_URI = Uri.parse("content://org.omnirom.omnijaws.provider/weather");
     public static final Uri SETTINGS_URI = Uri.parse("content://org.omnirom.omnijaws.provider/settings");
     public static final Uri HOURLY_URI = Uri.parse("content://org.omnirom.omnijaws.provider/hourly");
+    public static final Uri ALERTS_URI = Uri.parse("content://org.omnirom.omnijaws.provider/alerts");
     public static final String WEATHER_UPDATE = SERVICE_PACKAGE + ".WEATHER_UPDATE";
     public static final String WEATHER_ERROR = SERVICE_PACKAGE + ".WEATHER_ERROR";
 
@@ -95,6 +96,15 @@ public class OmniJawsClient {
     private static final String COL_HOURLY_TIMESTAMP = "hourly_timestamp";
     private static final String COL_HOURLY_HUMIDITY = "hourly_humidity";
     private static final String COL_HOURLY_WIND_SPEED = "hourly_wind_speed";
+
+    private static final String COL_ALERT_ID = "alert_id";
+    private static final String COL_ALERT_TITLE = "alert_title";
+    private static final String COL_ALERT_DESCRIPTION = "alert_description";
+    private static final String COL_ALERT_SEVERITY = "alert_severity";
+    private static final String COL_ALERT_END = "alert_end";
+    private static final String COL_ALERT_VISIBLE_FROM = "alert_visible_from";
+    private static final String COL_ALERT_SOURCE = "alert_source";
+    private static final String COL_ALERT_OFFICIAL = "alert_official";
 
     public static final String[] WEATHER_PROJECTION = {
             COL_CITY, COL_WIND_SPEED, COL_WIND_DIRECTION, COL_CONDITION_CODE, COL_TEMPERATURE,
@@ -317,9 +327,47 @@ public class OmniJawsClient {
             }
         }
 
+        if (info != null) {
+            try (Cursor alertCursor = context.getContentResolver().query(
+                    ALERTS_URI, null, null, null, null)) {
+                if (alertCursor != null) {
+                    info.alerts = readAlerts(alertCursor);
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "queryWeather: alerts", e);
+            }
+        }
+
         mCachedInfo = info;
 
         updateSettings(context);
+    }
+
+    private static List<WeatherAlert> readAlerts(Cursor c) {
+        final int colId = c.getColumnIndex(COL_ALERT_ID);
+        final int colTitle = c.getColumnIndex(COL_ALERT_TITLE);
+        final int colDescription = c.getColumnIndex(COL_ALERT_DESCRIPTION);
+        final int colSeverity = c.getColumnIndex(COL_ALERT_SEVERITY);
+        final int colEnd = c.getColumnIndex(COL_ALERT_END);
+        final int colVisibleFrom = c.getColumnIndex(COL_ALERT_VISIBLE_FROM);
+        final int colSource = c.getColumnIndex(COL_ALERT_SOURCE);
+        final int colOfficial = c.getColumnIndex(COL_ALERT_OFFICIAL);
+
+        List<WeatherAlert> alerts = new ArrayList<>();
+        while (c.moveToNext()) {
+            WeatherAlert alert = new WeatherAlert();
+            alert.id = getString(c, colId);
+            alert.title = getString(c, colTitle);
+            if (alert.id == null || alert.title == null) continue;
+            alert.description = getString(c, colDescription);
+            alert.severity = getInt(c, colSeverity, 0);
+            alert.end = getLong(c, colEnd, 0L);
+            alert.visibleFrom = getLong(c, colVisibleFrom, 0L);
+            alert.source = getString(c, colSource);
+            alert.official = getInt(c, colOfficial, 0) == 1;
+            alerts.add(alert);
+        }
+        return alerts;
     }
 
     private static String getString(Cursor c, int col) {
@@ -575,6 +623,8 @@ public class OmniJawsClient {
         public long sunrise;
         public long sunset;
         public List<HourlyForecast> hourlyForecasts;
+        /** Not expired, but possibly not visible yet, see {@link WeatherAlert#isVisible}. */
+        public List<WeatherAlert> alerts = new ArrayList<>();
 
         public String getLastUpdateTime() {
             if (timeStamp == null || timeStamp == 0L) {
@@ -587,6 +637,23 @@ public class OmniJawsClient {
         public String toString() {
             return city + " @ " + (timeStamp != null ? new Date(timeStamp) : "never")
                     + " | " + condition + " | " + temp;
+        }
+    }
+
+    public static class WeatherAlert {
+        public String id;
+        public String title;
+        public String description;
+        /** 1 minor, 2 moderate, 3 severe, 4 extreme. */
+        public int severity;
+        public long end;
+        public long visibleFrom;
+        public String source;
+        /** Issued by a weather service, not derived from the forecast. */
+        public boolean official;
+
+        public boolean isVisible(long now) {
+            return visibleFrom <= now && now < end;
         }
     }
 

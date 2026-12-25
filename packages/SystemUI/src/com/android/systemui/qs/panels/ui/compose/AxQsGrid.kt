@@ -17,6 +17,7 @@
 package com.android.systemui.qs.panels.ui.compose
 
 import android.view.MotionEvent
+import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateBounds
 import androidx.compose.foundation.gestures.stopScroll
@@ -72,6 +73,7 @@ fun <T> AxQsGrid(
     animateItemBounds: Boolean = false,
     useLookaheadScope: Boolean = false,
     staticItemId: String? = null,
+    anchoredItemId: String? = null,
     motionRowOffset: Int = 0,
     miuiEntranceVisible: () -> Boolean = { true },
     onItemBounds: ((String, Rect) -> Unit)? = null,
@@ -79,7 +81,10 @@ fun <T> AxQsGrid(
     content: @Composable (AxQsGridItem<T>) -> Unit,
 ) {
     require(columns > 0)
-    val placements = remember(items, columns, maxRows) { packItems(items, columns, maxRows) }
+    val placements =
+        remember(items, columns, maxRows, anchoredItemId) {
+            packItems(items, columns, maxRows, anchoredItemId)
+        }
     val elementMotion = LocalLunarisQsElementMotion.current
     val miuiMotion = elementMotion?.miuiAnimation
     val miuiGeometry = if (miuiMotion != null) remember(miuiMotion) { MiuiQsGridGeometry() } else null
@@ -99,7 +104,14 @@ fun <T> AxQsGrid(
                     key(placement.item.id) {
                         val itemModifier =
                             if (animateItemBounds && lookaheadScope != null && placement.item.id != staticItemId) {
-                                Modifier.animateBounds(lookaheadScope)
+                                if (anchoredItemId != null) {
+                                    Modifier.animateBounds(
+                                        lookaheadScope,
+                                        boundsTransform = ResizeBoundsTransform,
+                                    )
+                                } else {
+                                    Modifier.animateBounds(lookaheadScope)
+                                }
                             } else {
                                 Modifier
                             }
@@ -223,6 +235,7 @@ fun <T> AxQsGrid(
                     placeable.placeRelative(
                         x = columnStart(placement.column),
                         y = placement.row * (rowHeightPx + verticalSpacingPx),
+                        zIndex = if (placement.item.id == anchoredItemId) 1f else 0f,
                     )
                 }
             }
@@ -235,6 +248,9 @@ fun <T> AxQsGrid(
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
+private val ResizeBoundsTransform = BoundsTransform { _, _ -> AxQsResizeSpring }
+
 data class AxQsGridCell(val position: AxQsGridPosition, val bounds: Rect)
 
 fun axQsGridCellWidth(gridWidth: Dp, columns: Int, spacing: Dp): Dp =
@@ -246,6 +262,26 @@ private fun <T> packItems(
     items: List<AxQsGridItem<T>>,
     columns: Int,
     maxRows: Int?,
+    anchoredItemId: String? = null,
+): List<AxQsPlacement<T>> {
+    val placements = placeItems(items, columns, maxRows, anchoredItemId)
+    if (placements.size == items.size || anchoredItemId == null) return placements
+    if (items.none { it.id == anchoredItemId && it.position != null }) return placements
+    val repacked =
+        placeItems(
+            items.map { if (it.id == anchoredItemId) it else it.copy(position = null) },
+            columns,
+            maxRows,
+            anchoredItemId,
+        )
+    return if (repacked.size == items.size) repacked else placements
+}
+
+private fun <T> placeItems(
+    items: List<AxQsGridItem<T>>,
+    columns: Int,
+    maxRows: Int?,
+    anchoredItemId: String?,
 ): List<AxQsPlacement<T>> {
     val occupied = mutableListOf<BooleanArray>()
     val placements = mutableMapOf<String, AxQsPlacement<T>>()
@@ -277,7 +313,17 @@ private fun <T> packItems(
         )
     }
 
+    if (anchoredItemId != null) {
+        items
+            .firstOrNull { it.id == anchoredItemId }
+            ?.let { item ->
+                item.position?.anchoredFor(item.span, columns, maxRows)?.let { position ->
+                    place(item, position.column, position.row)?.let { placements[item.id] = it }
+                }
+            }
+    }
     items.forEach { item ->
+        if (item.id in placements) return@forEach
         item.position?.let { position ->
             place(item, position.column, position.row)?.let { placements[item.id] = it }
         }
@@ -309,8 +355,9 @@ internal fun <T> positionAxQsGridItems(
     items: List<AxQsGridItem<T>>,
     columns: Int,
     maxRows: Int?,
+    anchoredItemId: String? = null,
 ): List<AxQsGridItem<T>> =
-    packItems(items, columns, maxRows).map {
+    packItems(items, columns, maxRows, anchoredItemId).map {
         it.item.copy(position = AxQsGridPosition(it.column, it.row))
     }
 
@@ -334,13 +381,27 @@ fun <T> canFitAxQsGridItems(
     items: List<AxQsGridItem<T>>,
     columns: Int,
     maxRows: Int?,
-): Boolean = packItems(items, columns, maxRows).size == items.size
+    anchoredItemId: String? = null,
+): Boolean = packItems(items, columns, maxRows, anchoredItemId).size == items.size
 
 fun <T> axQsGridRowCount(
     items: List<AxQsGridItem<T>>,
     columns: Int,
     maxRows: Int?,
-): Int = packItems(items, columns, maxRows).maxOfOrNull { it.row + it.item.span.rows } ?: 0
+    anchoredItemId: String? = null,
+): Int =
+    packItems(items, columns, maxRows, anchoredItemId).maxOfOrNull { it.row + it.item.span.rows }
+        ?: 0
+
+internal fun AxQsGridPosition.anchoredFor(
+    span: AxQsSpan,
+    columns: Int,
+    maxRows: Int?,
+): AxQsGridPosition =
+    AxQsGridPosition(
+        column = column.coerceAtMost(columns - span.columns).coerceAtLeast(0),
+        row = (if (maxRows != null) row.coerceAtMost(maxRows - span.rows) else row).coerceAtLeast(0),
+    )
 
 data class AxQsGridRows(val controls: Int?, val tiles: Int)
 

@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.Dp
@@ -28,28 +29,36 @@ fun Modifier.cosStatusGlow(
     cornerRadius: Dp,
     enabled: Boolean,
     visible: Boolean = true,
+    color: Color = Color.White,
     alpha: () -> Float = { 1f },
 ): Modifier {
     val glowHolder = remember { EdgeSweepHolder() }
     val progress = remember { Animatable(1f) }
     val restartAlpha = remember { Animatable(1f) }
     var previousTrigger by remember { mutableStateOf<Any?>(null) }
+    var wasVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(trigger, enabled, visible) {
         if (!enabled || trigger == null) {
             previousTrigger = null
+            wasVisible = false
             progress.snapTo(1f)
             return@LaunchedEffect
         }
-        if (!visible) return@LaunchedEffect
-        val newTrigger = previousTrigger != trigger
-        if (!newTrigger && progress.value >= 1f) {
+        if (!visible) {
+            wasVisible = false
             return@LaunchedEffect
         }
-        if (newTrigger && progress.value < 1f && alpha() > 0f) {
+        val becameVisible = !wasVisible
+        wasVisible = true
+        val newTrigger = previousTrigger != trigger
+        if (!newTrigger && !becameVisible && progress.value >= 1f) {
+            return@LaunchedEffect
+        }
+        if ((newTrigger || becameVisible) && progress.value < 1f && alpha() > 0f) {
             restartAlpha.animateTo(0f, tween(100))
         }
-        if (newTrigger || alpha() <= 0f) {
+        if (newTrigger || becameVisible || alpha() <= 0f) {
             progress.snapTo(0f)
             restartAlpha.snapTo(1f)
         }
@@ -70,6 +79,7 @@ fun Modifier.cosStatusGlow(
             drawIntoCanvas {
                 val canvas = it.nativeCanvas
                 if (canvas.isHardwareAccelerated) {
+                    glow.setColor(color.red, color.green, color.blue)
                     glow.setProgress(p, opacity)
                     glow.draw(
                         canvas,

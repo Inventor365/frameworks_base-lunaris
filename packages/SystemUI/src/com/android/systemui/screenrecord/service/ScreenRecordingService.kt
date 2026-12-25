@@ -25,6 +25,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
+import android.os.RemoteException
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
@@ -41,6 +42,8 @@ import com.android.systemui.screenrecord.notification.NotificationInteractor
 import com.android.systemui.screenrecord.notification.ScreenRecordingServiceNotificationInteractor
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -101,6 +104,7 @@ protected constructor(
 
     private var recordingContext: RecordingContext? = null
     private var callback: IScreenRecordingServiceCallback? = null
+    private var pauseTimeoutJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -118,6 +122,8 @@ protected constructor(
                         intent.getIntExtra(EXTRA_STOP_REASON, StopReason.STOP_UNKNOWN),
                     )
                 }
+            ACTION_PAUSE,
+            ACTION_RESUME -> recordingContext?.setPaused(action == ACTION_PAUSE)
         }
         return START_NOT_STICKY
     }
@@ -150,6 +156,38 @@ protected constructor(
         }
     }
 
+    private fun RecordingContext.setPaused(paused: Boolean) {
+        try {
+            if (!(if (paused) recorder.pause() else recorder.resume())) return
+        } catch (e: RuntimeException) {
+            Log.e(tag, "Error changing paused state to $paused", e)
+            return
+        }
+        pauseTimeoutJob?.cancel()
+        pauseTimeoutJob =
+            if (paused) {
+                coroutineScope.launch {
+                    delay(ScreenMediaRecorder.MAX_PAUSE_DURATION_MS)
+                    launchCallbackAction {
+                        onRecordingInterrupted(userId, StopReason.STOP_HOST_APP)
+                    }
+                }
+            } else {
+                null
+            }
+        notificationInteractor.notifyRecording(
+            notificationId = notificationId,
+            audioSource = audioSource,
+            recordedDurationMs = recorder.recordedDurationMs,
+            isPaused = paused,
+        )
+        try {
+            callback?.onPausedChanged(paused)
+        } catch (e: RemoteException) {
+            Log.e(tag, "Error notifying about paused state", e)
+        }
+    }
+
     private suspend fun RecordingContext.saveRecording() {
         try {
             Log.d(tag, "Saving screen recording")
@@ -176,6 +214,8 @@ protected constructor(
         try {
             Log.d(tag, "Stopping screen recording reason=$reason")
             recordingContext = null
+            pauseTimeoutJob?.cancel()
+            pauseTimeoutJob = null
             if (Flags.restoreShowTapsSetting()) {
                 preferenceUtil.restoreShowTapsSetting()
             } else {
@@ -211,6 +251,10 @@ protected constructor(
 
         override fun stopRecording(@StopReason reason: Int) {
             recordingContext?.stopRecording(reason)
+        }
+
+        override fun setPaused(paused: Boolean) {
+            recordingContext?.setPaused(paused)
         }
 
         override fun startRecording(
@@ -280,6 +324,10 @@ protected constructor(
 
         const val ACTION_STOP =
             "com.android.systemui.screenrecord.ScreenRecordingService.ACTION_STOP"
+        const val ACTION_PAUSE =
+            "com.android.systemui.screenrecord.ScreenRecordingService.ACTION_PAUSE"
+        const val ACTION_RESUME =
+            "com.android.systemui.screenrecord.ScreenRecordingService.ACTION_RESUME"
         const val ACTION_SHARE =
             "com.android.systemui.screenrecord.ScreenRecordingService.ACTION_SHARE"
         const val EXTRA_STOP_REASON =

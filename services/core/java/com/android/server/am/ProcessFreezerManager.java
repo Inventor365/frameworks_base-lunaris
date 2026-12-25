@@ -1,4 +1,3 @@
-
 /* Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  * SPDX-License-Identifier: BSD-3-Clause-Clear
  */
@@ -7,35 +6,35 @@ package com.android.server.am;
 
 import static android.os.Process.THREAD_PRIORITY_TOP_APP_BOOST;
 
-import com.android.server.am.ProcessRecord;
-import com.android.server.am.ProcessList;
-import com.android.server.am.psc.ProcessRecordInternal;
-import com.android.server.ServiceThread;
-import com.android.server.LocalServices;
-
-import android.os.Trace;
-import android.os.IBinder;
-import android.os.Process;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.database.ContentObserver;
 import android.os.Handler;
+import android.os.Trace;
+import android.provider.Settings;
 import android.util.Slog;
-import android.util.ArrayMap;
 import android.util.SparseArray;
+import android.util.SparseBooleanArray;
 
+import com.android.internal.annotations.GuardedBy;
+import com.android.internal.os.BackgroundThread;
+import com.android.server.ServiceThread;
+import com.android.server.am.psc.ProcessRecordInternal;
+
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.List;
-import java.util.ArrayList;
 
 public class ProcessFreezerManager {
-    private static ProcessFreezerManager mInstance;
-    private static String TAG = "ProcessFreezerManager";
+    private static volatile ProcessFreezerManager mInstance;
+    private static final String TAG = "ProcessFreezerManager";
     private static final long DEFAULT_LAUNCH_TIMEOUT = 2000;
     private static final long DEFAULT_DELAY_UNFREEZER_TIMEOUT = 1000;
-    private static final int DEFAULT_CPU_USAGE_THRESHOLD = 60;
-    private static final int DEFAULT_FREEZE_ADJ_THRESHOLD = ProcessList.PERCEPTIBLE_APP_ADJ + 1;
-    private static final int REPORT_UNFREEZE_SERVICE_MSG = 0;
+    private static final int DEFAULT_FREEZE_ADJ_THRESHOLD = ProcessList.CACHED_APP_MIN_ADJ;
     private static final int FROZEN_AND_UPDATE_PROCESS_MSG = 1;
     private static final int REPORT_UNFREEZE_PROCESS_MSG = 2;
+    private static final int UNFREEZE_ALL_REMAINING_MSG = 3;
 
     public static final int FIRST_LAUNCH_FREEZE = 0;
     public static final int WARM_LAUNCH_FREEZE = 1;
@@ -48,22 +47,21 @@ public class ProcessFreezerManager {
     public static final int CROSS_LAUNCH_UNFREEZE = 4;
     public static final int DEPEND_LAUNCH_UNFREEZE = 5;
 
-    private Freezer mFreezer = null;
+    private volatile Freezer mFreezer = null;
+    private volatile Object mFreezerLock = new Object();
+    private final Object mLock = new Object();
 
-    private Object mPhenotypeFlagLock = new Object();
-    private Object mFreezeFlagLock = new Object();
-    private final Handler mFreezerManagerHandler;
+    @GuardedBy("mLock")
+    private Handler mFreezerManagerHandler;
+
     private static volatile int mFreezeAdjThreshold = DEFAULT_FREEZE_ADJ_THRESHOLD;
     private static volatile long mLaunchTimeout = DEFAULT_LAUNCH_TIMEOUT;
-    private static volatile int mCpuUsageThreshold = DEFAULT_CPU_USAGE_THRESHOLD;
     private static volatile long mDelayUnfreezeTimeout = DEFAULT_DELAY_UNFREEZER_TIMEOUT;
     private static volatile boolean mUseDebug = false;
-    private static volatile boolean mUseFreezerManager = true;
+    private volatile boolean mUseFreezerManager = false;
+    private volatile boolean mHasActiveState = false;
 
     public static ProcessFreezerManager getInstance() {
-        if (!mUseFreezerManager) {
-            return null;
-        }
         if (mInstance == null) {
             synchronized (ProcessFreezerManager.class) {
                 if (mInstance == null) {
@@ -74,11 +72,79 @@ public class ProcessFreezerManager {
         return mInstance;
     }
 
-    public void init(Freezer freezer) {
+    public void init(Context context, Freezer freezer, Object freezerLock) {
         mFreezer = freezer;
+        if (freezerLock != null) {
+            mFreezerLock = freezerLock;
+        }
+        final ContentResolver resolver = context.getContentResolver();
+        final Handler observerHandler = BackgroundThread.getHandler();
+        final ContentObserver observer = new ContentObserver(observerHandler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                updateEnabled(resolver);
+            }
+        };
+        resolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.LAUNCH_FREEZER_ENABLED), false, observer);
+        resolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.CACHED_APPS_FREEZER_ENABLED),
+                false, observer);
+        observerHandler.post(() -> updateEnabled(resolver));
     }
 
-    private static final String getFreezeReason(int freezeReason) {
+    private void updateEnabled(ContentResolver resolver) {
+        final Freezer freezer = mFreezer;
+        final String cachedAppsFreezer = Settings.Global.getString(resolver,
+                Settings.Global.CACHED_APPS_FREEZER_ENABLED);
+        final boolean enabled = freezer != null
+                && freezer.isFreezerSupported()
+                && !"disabled".equals(cachedAppsFreezer)
+                && Settings.Global.getInt(resolver,
+                        Settings.Global.LAUNCH_FREEZER_ENABLED, 0) != 0;
+
+        synchronized (mLock) {
+            mUseFreezerManager = enabled;
+            if (enabled) {
+                ensureHandlerLocked();
+            } else if (mFreezerManagerHandler != null) {
+                mFreezerManagerHandler.removeMessages(FROZEN_AND_UPDATE_PROCESS_MSG);
+                startUnfreezeAllLocked();
+                if (mFrozenPids.size() > 0) {
+                    mFreezerManagerHandler.sendEmptyMessage(UNFREEZE_ALL_REMAINING_MSG);
+                }
+            }
+        }
+    }
+
+    @GuardedBy("mLock")
+    private Handler ensureHandlerLocked() {
+        if (mFreezerManagerHandler == null) {
+            mFreezerManagerHandler = new Handler(createAndStartFreezeThread().getLooper(), msg -> {
+                switch (msg.what) {
+                    case FROZEN_AND_UPDATE_PROCESS_MSG: {
+                        final int freezeReason = msg.arg1;
+                        final String packageName = (String) msg.obj;
+                        handleFreezeProcesses(packageName, freezeReason);
+                    } break;
+                    case REPORT_UNFREEZE_PROCESS_MSG: {
+                        final int unfreezeReason = msg.arg1;
+                        final String packageName = (String) msg.obj;
+                        handleUnfreezeProcesses(packageName, unfreezeReason);
+                    } break;
+                    case UNFREEZE_ALL_REMAINING_MSG: {
+                        handleUnfreezeAllRemaining();
+                    } break;
+                    default:
+                        return true;
+                }
+                return true;
+            });
+        }
+        return mFreezerManagerHandler;
+    }
+
+    private static String getFreezeReason(int freezeReason) {
         switch (freezeReason) {
             case FIRST_LAUNCH_FREEZE:
                 return "First launch";
@@ -91,7 +157,7 @@ public class ProcessFreezerManager {
         }
     }
 
-    private static final String getUnfreezeReason(int unfreezeReason) {
+    private static String getUnfreezeReason(int unfreezeReason) {
         switch (unfreezeReason) {
             case COMPLETE_LAUNCH_UNFREEZE:
                 return "Complete launch";
@@ -112,123 +178,135 @@ public class ProcessFreezerManager {
 
     private static ServiceThread createAndStartFreezeThread() {
         final ServiceThread freezerManagerThread = new ServiceThread(
-                "FreezerManagerThread", THREAD_PRIORITY_TOP_APP_BOOST, true /* allowIo */);
+                "FreezerManagerThread", THREAD_PRIORITY_TOP_APP_BOOST, true);
         freezerManagerThread.start();
         return freezerManagerThread;
     }
 
     private ProcessFreezerManager() {
-        mFreezerManagerHandler = new Handler(createAndStartFreezeThread().getLooper(), msg -> {
-            switch (msg.what) {
-                case REPORT_UNFREEZE_SERVICE_MSG: {
-                    final int unfreezeReason = msg.arg1;
-                    final ProcessRecord app = (ProcessRecord)msg.obj;
-                    if (!checkInFreezeProcessLocked(app)) {
-                        Slog.d(TAG, "skip unfreeze service: skip reason: " + app.processName +
-                                " has been removed from freeze list");
-                        break;
-                    }
-                    if (mUseDebug) {
-                        String unfreezeReasonStr = getUnfreezeReason(unfreezeReason);
-                        Slog.d(TAG, "= start unfreeze service: " + app.processName +
-                                ", reason: " + unfreezeReasonStr);
-                        Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
-                                "start unfreeze service: " + app.processName +
-                                ", reason: " + unfreezeReasonStr);
-                    }
+    }
 
-                    unFreezeProcess(app);
-                    removeProcessFromListLocked(app);
-
-                    if (mUseDebug) {
-                        Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
-                    }
-                } break;
-                case FROZEN_AND_UPDATE_PROCESS_MSG: {
-                    final int freezeReason = msg.arg1;
-                    final String packageName = (String)msg.obj;
-                    if (mUseDebug) {
-                        String freezeReasonStr = getFreezeReason(freezeReason);
-                        Slog.d(TAG,
-                                "# start freeze processes which adj >= " + mFreezeAdjThreshold +
-                                " for " + packageName + ", reason: " + freezeReasonStr);
-                        Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
-                                "start freeze processes which adj >= " + mFreezeAdjThreshold +
-                                " for " + packageName + ", reason: " + freezeReasonStr);
-                    }
-
-                    synchronized (mFreezeFlagLock) {
-                        final SparseArray<ProcessRecord> needFreezeProcesses =
-                                getFreezeProcessesLocked(packageName);
-                        if (needFreezeProcesses != null) {
-                            List<ProcessRecord> pidsToRemove = new ArrayList<>();
-                            for (int i = 0; i < needFreezeProcesses.size(); i++) {
-                                int pid = needFreezeProcesses.keyAt(i);
-                                ProcessRecord app = needFreezeProcesses.valueAt(i);
-                                if (!freezeProcess(app)) {
-                                    pidsToRemove.add(app);
-                                }
-                            }
-                            removeProcessFromListLocked(packageName, pidsToRemove);
-                            if (mUseDebug) {
-                                Slog.d(TAG, "# number of processes to freeze is " +
-                                        needFreezeProcesses.size() + " for " + packageName);
-                            }
-                        } else {
-                            Slog.d(TAG, "freeze object is null for " + packageName);
-                        }
-                    } // end of synchronized (mFreezeFlagLock)
-
-                    if (mUseDebug) {
-                        Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
-                    }
-                } break;
-                case REPORT_UNFREEZE_PROCESS_MSG: {
-                    final int unfreezeReason = msg.arg1;
-                    final String packageName = (String)msg.obj;
-                    if (!packageContainKey(packageName)) {
-                        Slog.e(TAG, "Alread triggered unfreeze for " + packageName);
-                        break;
-                    }
-
-                    if (mUseDebug) {
-                        String unfreezeReasonStr = getUnfreezeReason(unfreezeReason);
-                        Slog.d(TAG, "= start unfreeze processes for " + packageName +
-                                ", reason: " + unfreezeReasonStr);
-                        Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
-                                "start unfreeze processes for " + packageName +
-                                ", reason: " + unfreezeReasonStr);
-                    }
-
-                    synchronized (mFreezeFlagLock) {
-                        final SparseArray<ProcessRecord> needUnfreezeProcesses =
-                                getUnfreezeProcessesLocked(packageName);
-                        if (needUnfreezeProcesses != null) {
-                            for (int i = 0; i < needUnfreezeProcesses.size(); i++) {
-                                int pid = needUnfreezeProcesses.keyAt(i);
-                                ProcessRecord app = needUnfreezeProcesses.valueAt(i);
-                                unFreezeProcess(app);
-                            }
-                            if (mUseDebug) {
-                                Slog.d(TAG, "= number of processes to unfreeze is " +
-                                        needUnfreezeProcesses.size() + " for " + packageName);
-                            }
-                            removePackageLocked(packageName);
-                            removeFreezeRecordLocked(packageName);
-                        } else {
-                            Slog.d(TAG, "unfreeze object is null for " + packageName);
-                        }
-                    } // end of synchronized (mFreezeFlagLock)
-
-                    if (mUseDebug) {
-                        Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
-                    }
-                } break;
-                default:
-                    return true;
+    private void handleFreezeProcesses(String packageName, int freezeReason) {
+        if (!mUseFreezerManager || packageName == null) {
+            return;
+        }
+        final int[] pids;
+        final ProcessRecord[] apps;
+        synchronized (mLock) {
+            if (!mUseFreezerManager) {
+                return;
             }
-            return true;
-        });
+            final SparseArray<ProcessRecord> needFreezeProcesses =
+                    mPackagesSelfLocked.get(packageName);
+            if (needFreezeProcesses == null || needFreezeProcesses.size() == 0) {
+                if (mUseDebug) {
+                    Slog.d(TAG, "freeze object is null or empty for " + packageName);
+                }
+                return;
+            }
+            final int size = needFreezeProcesses.size();
+            pids = new int[size];
+            apps = new ProcessRecord[size];
+            for (int i = 0; i < size; i++) {
+                pids[i] = needFreezeProcesses.keyAt(i);
+                apps[i] = needFreezeProcesses.valueAt(i);
+            }
+        }
+
+        if (mUseDebug) {
+            String freezeReasonStr = getFreezeReason(freezeReason);
+            Slog.d(TAG, "# start freeze processes which adj >= " + mFreezeAdjThreshold
+                    + " for " + packageName + ", reason: " + freezeReasonStr);
+            Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
+                    "start freeze processes which adj >= " + mFreezeAdjThreshold
+                    + " for " + packageName + ", reason: " + freezeReasonStr);
+        }
+
+        int frozenCount = 0;
+        for (int i = 0; i < pids.length; i++) {
+            if (freezeProcess(packageName, pids[i], apps[i])) {
+                frozenCount++;
+            }
+        }
+
+        if (mUseDebug) {
+            Slog.d(TAG, "# number of processes frozen is " + frozenCount
+                    + " for " + packageName);
+            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
+        }
+    }
+
+    private void handleUnfreezeProcesses(String packageName, int unfreezeReason) {
+        if (packageName == null) {
+            return;
+        }
+        final int[] pids;
+        final ProcessRecord[] apps;
+        synchronized (mLock) {
+            mProcessFreezeRecordLocked.remove(packageName);
+            final SparseArray<ProcessRecord> needUnfreezeProcesses =
+                    mPackagesSelfLocked.get(packageName);
+            if (needUnfreezeProcesses == null) {
+                updateActiveStateLocked();
+                if (mUseDebug) {
+                    Slog.d(TAG, "Already triggered unfreeze for " + packageName);
+                }
+                return;
+            }
+            final int size = needUnfreezeProcesses.size();
+            pids = new int[size];
+            apps = new ProcessRecord[size];
+            for (int i = 0; i < size; i++) {
+                pids[i] = needUnfreezeProcesses.keyAt(i);
+                apps[i] = needUnfreezeProcesses.valueAt(i);
+            }
+            needUnfreezeProcesses.clear();
+            mPackagesSelfLocked.remove(packageName);
+            updateActiveStateLocked();
+        }
+
+        if (mUseDebug) {
+            String unfreezeReasonStr = getUnfreezeReason(unfreezeReason);
+            Slog.d(TAG, "= start unfreeze processes for " + packageName
+                    + ", reason: " + unfreezeReasonStr);
+            Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
+                    "start unfreeze processes for " + packageName
+                    + ", reason: " + unfreezeReasonStr);
+        }
+
+        int unfrozenCount = 0;
+        for (int i = 0; i < pids.length; i++) {
+            if (unFreezeTrackedProcess(pids[i], apps[i])) {
+                unfrozenCount++;
+            }
+        }
+
+        if (mUseDebug) {
+            Slog.d(TAG, "= number of processes unfrozen is " + unfrozenCount
+                    + " for " + packageName);
+            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
+        }
+    }
+
+    private void handleUnfreezeAllRemaining() {
+        final int[] pids;
+        final ProcessRecord[] apps;
+        synchronized (mLock) {
+            final int size = mFrozenPids.size();
+            if (size == 0) {
+                updateActiveStateLocked();
+                return;
+            }
+            pids = new int[size];
+            apps = new ProcessRecord[size];
+            for (int i = 0; i < size; i++) {
+                pids[i] = mFrozenPids.keyAt(i);
+                apps[i] = mFrozenPids.valueAt(i);
+            }
+        }
+        for (int i = 0; i < pids.length; i++) {
+            unFreezeTrackedProcess(pids[i], apps[i]);
+        }
     }
 
     final PidMap mPidsSelfLocked = new PidMap();
@@ -276,52 +354,52 @@ public class ProcessFreezerManager {
     }
 
     boolean removePidLocked(int pid, ProcessRecord app) {
+        final boolean removed;
         synchronized (mPidsSelfLocked) {
-            return mPidsSelfLocked.doRemoveInternal(pid, app);
+            removed = mPidsSelfLocked.doRemoveInternal(pid, app);
         }
-    }
-
-    ProcessRecord findProcessByNameLocked(String processName) {
-        synchronized (mPidsSelfLocked) {
-            for ( int i = 0; i < mPidsSelfLocked.size(); i++) {
-                ProcessRecord foundProcess = mPidsSelfLocked.valueAt(i);
-                if (foundProcess.processName.equals(processName)) {
-                    return foundProcess;
+        if (removed && mHasActiveState) {
+            synchronized (mLock) {
+                removePidFromAllPackagesLocked(pid, app);
+                if (mFrozenPids.get(pid) == app) {
+                    mFrozenPids.remove(pid);
                 }
+                updateActiveStateLocked();
             }
         }
-        return null;
+        return removed;
     }
 
-    private SparseArray<ProcessRecord> findNeedFreezeProcessesLocked(String processName) {
+    private SparseArray<ProcessRecord> findNeedFreezeProcessesLocked(String packageName) {
         SparseArray<ProcessRecord> needFreezeProcesses = new SparseArray<>();
         synchronized (mPidsSelfLocked) {
             for (int i = 0; i < mPidsSelfLocked.size(); i++) {
                 final ProcessRecord app = mPidsSelfLocked.valueAt(i);
-                if (app.getCurAdj() >= ProcessList.FOREGROUND_APP_ADJ) {
-                    String appPackageName = app.info.packageName;
-                    if (processName.equals(appPackageName)) {
-                        continue;
-                    }
-                    needFreezeProcesses.put(app.getPid(), app);
+                final int pid = app.getPid();
+                if (pid <= 0 || app.getCurAdj() < mFreezeAdjThreshold) {
+                    continue;
                 }
+                final ApplicationInfo info = app.info;
+                if (info != null && packageName.equals(info.packageName)) {
+                    continue;
+                }
+                needFreezeProcesses.put(pid, app);
             }
-            return needFreezeProcesses;
         }
+        return needFreezeProcesses;
     }
 
-    final PackageMap mPackagesSelfLocked = new PackageMap();
+    @GuardedBy("mLock")
+    private final PackageMap mPackagesSelfLocked = new PackageMap();
     static final class PackageMap {
-        // key  : application package name
-        // value: list of processes to freeze
-        private final Map<String, SparseArray<ProcessRecord>>  mPackageMap = new HashMap<>();
+        private final Map<String, SparseArray<ProcessRecord>> mPackageMap = new HashMap<>();
 
-        SparseArray<ProcessRecord> get(String processName) {
-            return mPackageMap.get(processName);
+        SparseArray<ProcessRecord> get(String packageName) {
+            return mPackageMap.get(packageName);
         }
 
-        boolean contains(String processName) {
-            return mPackageMap.containsKey(processName);
+        boolean contains(String packageName) {
+            return mPackageMap.containsKey(packageName);
         }
 
         int size() {
@@ -329,227 +407,179 @@ public class ProcessFreezerManager {
         }
 
         ArrayList<String> getAllKeys() {
-            ArrayList<String> packageNameList = new ArrayList<String>();
-            for (String packageName : mPackageMap.keySet()) {
-                packageNameList.add(packageName);
-            }
-            return packageNameList;
+            return new ArrayList<>(mPackageMap.keySet());
         }
 
-        void put(String processName, SparseArray<ProcessRecord> pidList) {
-            mPackageMap.put(processName, pidList);
+        void put(String packageName, SparseArray<ProcessRecord> pidList) {
+            mPackageMap.put(packageName, pidList);
         }
 
-        boolean remove(String processName) {
-            if (mPackageMap.containsKey(processName)) {
-                mPackageMap.remove(processName);
-                return true;
+        boolean remove(String packageName) {
+            return mPackageMap.remove(packageName) != null;
+        }
+    }
+
+    @GuardedBy("mLock")
+    private final Map<String, Integer> mProcessFreezeRecordLocked = new HashMap<>();
+
+    @GuardedBy("mLock")
+    private final SparseArray<ProcessRecord> mFrozenPids = new SparseArray<>();
+
+    @GuardedBy("mLock")
+    private final SparseBooleanArray mSystemFreezingPids = new SparseBooleanArray();
+
+    @GuardedBy("mLock")
+    private void updateActiveStateLocked() {
+        mHasActiveState = mFrozenPids.size() > 0 || mPackagesSelfLocked.size() > 0;
+    }
+
+    @GuardedBy("mLock")
+    private void removePidFromAllPackagesLocked(int pid) {
+        for (SparseArray<ProcessRecord> freezeList : mPackagesSelfLocked.mPackageMap.values()) {
+            freezeList.remove(pid);
+        }
+    }
+
+    @GuardedBy("mLock")
+    private void removePidFromAllPackagesLocked(int pid, ProcessRecord app) {
+        for (SparseArray<ProcessRecord> freezeList : mPackagesSelfLocked.mPackageMap.values()) {
+            if (freezeList.get(pid) == app) {
+                freezeList.remove(pid);
             }
+        }
+    }
+
+    boolean onSystemFreezeStart(ProcessRecord app) {
+        if ((!mUseFreezerManager && !mHasActiveState) || app == null) {
             return false;
         }
-
-        void clear() {
-            mPackageMap.clear();
-        }
-    }
-
-    private boolean checkInFreezeProcessLocked(ProcessRecord app) {
-        int pid = app.getPid();
-        synchronized (mPackagesSelfLocked) {
-            for (String packageName : mPackagesSelfLocked.mPackageMap.keySet()) {
-                SparseArray<ProcessRecord> freezeList = mPackagesSelfLocked.get(packageName);
-                if (freezeList.get(pid) != null) {
-                    return true;
-                }
-            }
+        final int pid = app.getPid();
+        if (pid <= 0) {
             return false;
         }
-    }
-
-    private boolean isBoundClient(ProcessServiceRecord psr, String processName, boolean equal) {
-        int sevicesNum = psr.numberOfRunningServices();
-        boolean isBound = false;
-        for (int i = sevicesNum - 1; i >= 0; i--) {
-            final ServiceRecord sr = psr.getRunningServiceAt(i);
-            if (sr == null) {
-                continue;
-            }
-
-            ArrayMap<IBinder, ArrayList<ConnectionRecord>> conns = sr.getConnections();
-            for (int conni = conns.size() - 1; conni >= 0; conni--) {
-                ArrayList<ConnectionRecord> c = conns.valueAt(conni);
-                for (int con = 0; con < c.size(); con++) {
-                    ConnectionRecord cr = c.get(con);
-                    if (equal) {
-                        if (cr.clientPackageName.equals(processName)) {
-                            isBound = true;
-                            if (mUseDebug) {
-                                Slog.d(TAG,
-                                        "Immediately unfreeze service " + processName +
-                                        ". Reason: depend on service(" + sr.processName +
-                                        ") when launch " + processName);
-                            }
-                            return isBound;
-                        }
-                    } else {
-                        isBound = true;
-                        if (mUseDebug) {
-                            Slog.d(TAG,
-                                    "  " + processName + " has been bound client (" +
-                                    cr.clientPackageName + ").");
-                            continue;
-                        }
-                        return isBound;
-                    }
+        synchronized (mFreezerLock) {
+            final ProcessRecord frozenApp;
+            synchronized (mLock) {
+                mSystemFreezingPids.put(pid, true);
+                removePidFromAllPackagesLocked(pid);
+                frozenApp = mFrozenPids.get(pid);
+                if (frozenApp != null) {
+                    mFrozenPids.remove(pid);
                 }
-            } // end of for (int conni = conns.size() - 1; ...
-        } // end of for (int i = sevicesNum - 1; ...
-        return isBound;
+                updateActiveStateLocked();
+            }
+            if (frozenApp != null) {
+                unFreezeProcessLocked(frozenApp, pid);
+            }
+        }
+        return true;
     }
 
-    public boolean checkNeedFreezeProcessLocked(ProcessRecordInternal app) {
-        int pid = app.getPid();
-        boolean isInList = false;
-        synchronized (mPackagesSelfLocked) {
-            for (String packageName : mPackagesSelfLocked.mPackageMap.keySet()) {
-                SparseArray<ProcessRecord> freezeList = mPackagesSelfLocked.get(packageName);
-                if (freezeList.get(pid) == null) {
-                    continue;
+    void onSystemFreezeEnd(int pid) {
+        if (pid <= 0) {
+            return;
+        }
+        synchronized (mLock) {
+            mSystemFreezingPids.delete(pid);
+        }
+    }
+
+    void unfreezeProcessIfFrozenLocked(ProcessRecord app) {
+        if (!mHasActiveState || app == null) {
+            return;
+        }
+        final int pid = app.getPid();
+        if (pid <= 0) {
+            return;
+        }
+        final ProcessRecord frozenApp;
+        synchronized (mLock) {
+            removePidFromAllPackagesLocked(pid);
+            frozenApp = mFrozenPids.get(pid);
+            if (frozenApp != null) {
+                mFrozenPids.remove(pid);
+            }
+            updateActiveStateLocked();
+        }
+        if (frozenApp != null) {
+            unFreezeProcessLocked(frozenApp, pid);
+        }
+    }
+
+    void unfreezeProcessByPidIfFrozenLocked(int pid) {
+        if (!mHasActiveState || pid <= 0) {
+            return;
+        }
+        final ProcessRecord frozenApp;
+        synchronized (mLock) {
+            removePidFromAllPackagesLocked(pid);
+            frozenApp = mFrozenPids.get(pid);
+            if (frozenApp != null) {
+                mFrozenPids.remove(pid);
+            }
+            updateActiveStateLocked();
+        }
+        if (frozenApp != null) {
+            unFreezeProcessLocked(frozenApp, pid);
+        }
+    }
+
+    public void unfreezeProcessIfNeeded(ProcessRecordInternal app) {
+        if (!mHasActiveState || app == null || app.getCurAdj() >= mFreezeAdjThreshold) {
+            return;
+        }
+        if (!(app instanceof ProcessRecord)) {
+            return;
+        }
+        synchronized (mFreezerLock) {
+            unfreezeProcessIfFrozenLocked((ProcessRecord) app);
+        }
+    }
+
+    private boolean unFreezeTrackedProcess(int pid, ProcessRecord app) {
+        synchronized (mFreezerLock) {
+            final ProcessRecord frozenApp;
+            synchronized (mLock) {
+                frozenApp = mFrozenPids.get(pid);
+                if (frozenApp != app || frozenApp == null) {
+                    return false;
                 }
-                final ProcessServiceRecord psr = findProcessByNameLocked(app.processName).mServices;
-                if (psr != null && isBoundClient(psr, packageName, true)) {
-                    isInList = true;
-                }
+                mFrozenPids.remove(pid);
+                updateActiveStateLocked();
             }
-            return isInList;
+            unFreezeProcessLocked(frozenApp, pid);
+            return true;
         }
     }
 
-    private void removeProcessFromListLocked(ProcessRecord app) {
-        int pid = app.getPid();
-        synchronized (mPackagesSelfLocked) {
-            for (String packageName : mPackagesSelfLocked.mPackageMap.keySet()) {
-                SparseArray<ProcessRecord> freezeList = mPackagesSelfLocked.get(packageName);
-                if (freezeList.get(pid) != null) {
-                    freezeList.remove(pid);
-                }
-            }
-        }
-    }
-
-    private void removeProcessFromListLocked(String processName, List<ProcessRecord> pidsToRemove) {
-        synchronized (mPackagesSelfLocked) {
-            SparseArray<ProcessRecord> freezeList = mPackagesSelfLocked.get(processName);
-            for (ProcessRecord process : pidsToRemove) {
-                freezeList.remove(process.getPid());
-            }
-        }
-    }
-
-    private boolean packageContainKey(String processName) {
-        synchronized (mPackagesSelfLocked) {
-            return mPackagesSelfLocked.contains(processName);
-        }
-    }
-
-    private SparseArray<ProcessRecord> getFreezeProcessesLocked(String processName) {
-        synchronized (mPackagesSelfLocked) {
-            if (mPackagesSelfLocked.contains(processName)) {
-                return mPackagesSelfLocked.get(processName);
-            }
-            return null;
-        }
-    }
-
-    private SparseArray<ProcessRecord> getUnfreezeProcessesLocked(String processName) {
-        synchronized (mPackagesSelfLocked) {
-            if (mPackagesSelfLocked.contains(processName)) {
-                return mPackagesSelfLocked.get(processName);
-            }
-            return null;
-        }
-    }
-
-    private int getPackageSizeLocked() {
-        synchronized (mPackagesSelfLocked) {
-            return mPackagesSelfLocked.size();
-        }
-    }
-
-    private void addPackageLocked(String processName, SparseArray<ProcessRecord> pidList) {
-        synchronized (mPackagesSelfLocked) {
-            mPackagesSelfLocked.put(processName, pidList);
-        }
-    }
-
-    private boolean removePackageLocked(String processName) {
-        synchronized (mPackagesSelfLocked) {
-            SparseArray<ProcessRecord> freezeList = mPackagesSelfLocked.get(processName);
-            freezeList.clear();
-            return mPackagesSelfLocked.remove(processName);
-        }
-    }
-
-    private ArrayList<String> getPackageNameListLocked() {
-        synchronized (mPackagesSelfLocked) {
-            return mPackagesSelfLocked.getAllKeys();
-        }
-    }
-
-    private void clearPackageLocked() {
-        synchronized (mPackagesSelfLocked) {
-            mPackagesSelfLocked.clear();
-        }
-    }
-
-    private final Map<String, Integer>  mProcessFreezeRecordLocked = new HashMap<>();
-    private int getFreezeRecordLocked(String processName) {
-        synchronized (mProcessFreezeRecordLocked) {
-            if (mProcessFreezeRecordLocked.containsKey(processName)){
-                return mProcessFreezeRecordLocked.get(processName);
-            }
-            return -1;
-        }
-    }
-
-    private void addFreezeRecordLocked(String processName, int freezeReason) {
-        synchronized (mProcessFreezeRecordLocked) {
-            mProcessFreezeRecordLocked.put(processName, freezeReason);
-        }
-    }
-
-    private void removeFreezeRecordLocked(String processName) {
-        synchronized (mProcessFreezeRecordLocked) {
-            if (mProcessFreezeRecordLocked.containsKey(processName)){
-                mProcessFreezeRecordLocked.remove(processName);
-            }
-        }
-    }
-
-    private void unFreezeProcess(ProcessRecord app) {
-        if (mFreezer == null) return;
+    @GuardedBy("mFreezerLock")
+    private void unFreezeProcessLocked(ProcessRecord app, int expectedPid) {
+        final Freezer freezer = mFreezer;
+        if (freezer == null) return;
         final ProcessCachedOptimizerRecord opt = app.mOptRecord;
-        int pid = app.getPid();
-        int uid = app.uid;
-        String processName = app.processName;
-        String logInfo = String.format("app info: uid=%d, pid=%d, adj=%d, frozen=%b, proc name=%s",
-                uid, pid, app.getCurAdj(), opt.isFrozen(), processName);
-        // skip default frozen process and killed process (pid==0)
-        if (opt.isFrozen() || pid == 0){
+        final int pid = app.getPid();
+        final int uid = app.uid;
+        if (opt.isFrozen() || pid == 0 || pid != expectedPid) {
             if (mUseDebug) {
+                final String logInfo = String.format(
+                        "app info: uid=%d, pid=%d, adj=%d, frozen=%b, proc name=%s",
+                        uid, pid, app.getCurAdj(), opt.isFrozen(), app.processName);
                 Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER, "skip unfreeze: " + logInfo);
                 Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
                 if (opt.isFrozen()) {
-                    Slog.d(TAG,
-                            " *skip unfreeze: skip reason: process is frozen by default freezer. "
+                    Slog.d(TAG, " *skip unfreeze: process is frozen by default freezer. "
                             + logInfo);
-                }
-                if (pid == 0) {
-                    Slog.d(TAG," *skip unfreeze: skip reason: process is dead. " + logInfo);
+                } else {
+                    Slog.d(TAG, " *skip unfreeze: process is dead or pid changed. " + logInfo);
                 }
             }
             return;
         }
+
+        final String logInfo = mUseDebug
+                ? String.format("app info: uid=%d, pid=%d, adj=%d, frozen=%b, proc name=%s",
+                        uid, pid, app.getCurAdj(), opt.isFrozen(), app.processName)
+                : null;
 
         if (mUseDebug) {
             Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER, logInfo);
@@ -557,153 +587,173 @@ public class ProcessFreezerManager {
         }
 
         try {
-            int rc = mFreezer.freezeBinder(pid, false, 2 /* timeout_ms */);
+            int rc = freezer.freezeBinder(pid, false, 2);
             if (rc != 0) {
-                Slog.w(TAG, " *unable to unfreeze binder: " +  logInfo + " " + rc );
-            } else {
-                if (mUseDebug) {
-                    Slog.d(TAG,"  unfreeze binder:  " + logInfo);
-                }
+                Slog.w(TAG, " *unable to unfreeze binder for pid=" + pid + " "
+                        + app.processName + " rc=" + rc);
+            } else if (mUseDebug) {
+                Slog.d(TAG, "  unfreeze binder: " + logInfo);
             }
         } catch (RuntimeException e) {
             Slog.w(TAG, " *unable to unfreeze binder for " + pid + ": " + e);
-            Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
-                    "unable to unfreeze binder: " + logInfo);
-            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
+            if (mUseDebug) {
+                Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
+                        "unable to unfreeze binder: " + logInfo);
+                Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
+            }
         }
 
         if (mUseDebug) {
-            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER); // end of unfreeze binder
+            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
             Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER, "unfreeze process: " + logInfo);
         }
 
-        try{
-            Process.setProcessFrozen(pid, uid, false);
+        try {
+            freezer.setProcessFrozen(pid, uid, false);
             if (mUseDebug) {
-                Slog.d(TAG, "  unfreeze process: " +  logInfo);
+                Slog.d(TAG, "  unfreeze process: " + logInfo);
             }
         } catch (Exception e) {
-            Slog.w(TAG, " *unable to unfreeze process: " + logInfo + " " + e);
-            Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
-                    "unable to unfreeze process: " + logInfo);
-            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
+            Slog.w(TAG, " *unable to unfreeze process pid=" + pid + " "
+                    + app.processName + ": " + e);
+            if (mUseDebug) {
+                Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
+                        "unable to unfreeze process: " + logInfo);
+                Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
+            }
         }
 
         if (mUseDebug) {
-            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER); // end of unfreeze process
-            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER); // end of app info
+            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
+            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
         }
     }
 
-    private boolean freezeProcess(ProcessRecord app) {
-        if (mFreezer == null) return false;
+    private boolean freezeProcess(String packageName, int expectedPid, ProcessRecord app) {
+        final Freezer freezer = mFreezer;
+        if (freezer == null) return false;
         final ProcessCachedOptimizerRecord opt = app.mOptRecord;
-        final ProcessServiceRecord psr = app.mServices;
-        int pid = app.getPid();
-        int uid = app.uid;
-        int sevicesNum = psr.numberOfRunningServices();
-        String processName = app.processName;
-        String logInfo = String.format(
-                "app info: uid=%d, pid=%d, adj=%d, frozen=%b, services=%d, proc name=%s",
-                uid, pid, app.getCurAdj(), opt.isFrozen(), sevicesNum, processName);
-        boolean freezeBinderSuccess = false;
-        boolean freezeProcessSuccess = false;
-        // skip freeze process that is frozen by system freezer
-        if (opt.isFrozen() || pid == 0) {
-            if (mUseDebug) {
-                Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
-                        "skip frozen process: "+ logInfo);
-                Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
-                if (opt.isFrozen()) {
-                    Slog.d(TAG,
-                            " *skip freeze: skip reason: process is frozen by default freezer. " +
-                            logInfo);
+
+        synchronized (mFreezerLock) {
+            synchronized (mLock) {
+                if (!mUseFreezerManager || mSystemFreezingPids.get(expectedPid)) {
+                    return false;
                 }
-                if (pid == 0) {
-                    Slog.d(TAG," *skip freeze: skip reason: process is dead. " + logInfo);
+                final SparseArray<ProcessRecord> freezeList = mPackagesSelfLocked.get(packageName);
+                if (freezeList == null || freezeList.get(expectedPid) != app
+                        || mFrozenPids.get(expectedPid) != null) {
+                    return false;
                 }
             }
-            return false;
-        }
 
-        if (app.getCurAdj() < mFreezeAdjThreshold) {
-            if (mUseDebug) {
-                Slog.d(TAG," *skip freeze: skip reason: process's adj < " +
-                        mFreezeAdjThreshold + ". " + logInfo);
-            }
-            return false;
-        }
-
-        if (app.getCurAdj() <= ProcessList.PERCEPTIBLE_APP_ADJ) {
-            boolean hasBoundClient = isBoundClient(app.mServices, app.processName, false);
-            if (hasBoundClient) {
+            final int pid = app.getPid();
+            final int uid = app.uid;
+            final boolean skip = pid == 0
+                    || pid != expectedPid
+                    || opt.isFrozen()
+                    || opt.shouldNotFreeze()
+                    || opt.isFreezeSticky()
+                    || app.getCurAdj() < mFreezeAdjThreshold;
+            if (skip) {
+                removePidFromPackageLocked(packageName, expectedPid);
                 if (mUseDebug) {
-                    Slog.d(TAG," *skip freeze: skip reason: process's service has bound client. " +
-                            logInfo);
-                    Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
-                            "skip freeze: skip reason: process's service has bound client. " +
-                            logInfo);
-                    Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
+                    final String logInfo = String.format(
+                            "app info: uid=%d, pid=%d, adj=%d, frozen=%b, proc name=%s",
+                            uid, pid, app.getCurAdj(), opt.isFrozen(), app.processName);
+                    Slog.d(TAG, " *skip freeze: " + logInfo);
                 }
                 return false;
             }
-        }
 
-        if (mUseDebug) {
-            Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER, logInfo);
-            Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER, "freeze binder: " + logInfo);
-        }
+            final String logInfo = mUseDebug
+                    ? String.format("app info: uid=%d, pid=%d, adj=%d, frozen=%b, proc name=%s",
+                            uid, pid, app.getCurAdj(), opt.isFrozen(), app.processName)
+                    : null;
 
-        try {
-            int rc = mFreezer.freezeBinder(pid, true, 2 /* timeout_ms */);
-            if (rc != 0){
-                Slog.w(TAG, " *unable to freeze binder for " + pid + ": " + rc);
-            } else {
-                freezeBinderSuccess = true;
+            boolean freezeBinderSuccess = false;
+            boolean freezeProcessSuccess = false;
+
+            if (mUseDebug) {
+                Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER, logInfo);
+                Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER, "freeze binder: " + logInfo);
+            }
+
+            try {
+                int rc = freezer.freezeBinder(pid, true, 2);
+                if (rc != 0) {
+                    if (mUseDebug) {
+                        Slog.w(TAG, " *unable to freeze binder for " + pid + ": " + rc);
+                    }
+                } else {
+                    freezeBinderSuccess = true;
+                    if (mUseDebug) {
+                        Slog.d(TAG, "  freeze binder: " + logInfo);
+                    }
+                }
+            } catch (RuntimeException e) {
+                Slog.w(TAG, " *unable to freeze binder for pid=" + pid + " "
+                        + app.processName + ": " + e);
                 if (mUseDebug) {
-                    Slog.d(TAG,"  freeze binder : " + logInfo);
+                    Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
+                            "unable to freeze binder: " + logInfo);
+                    Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
                 }
             }
-        } catch (RuntimeException e) {
-            Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
-                    "unable to freeze binder: " + logInfo);
-            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
-            Slog.w(TAG, "  unbale to freeze binder: " + logInfo);
-        }
 
-        if (mUseDebug) {
-            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER); // end of freeze binder
-            Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER, "freeze process: " + logInfo);
-        }
+            if (mUseDebug) {
+                Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
+                Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER, "freeze process: " + logInfo);
+            }
 
-        try {
             if (freezeBinderSuccess) {
-                Process.setProcessFrozen(pid, uid, true);
-                if (mUseDebug) {
-                    Slog.d(TAG, "  freeze process: " + logInfo);
+                try {
+                    freezer.setProcessFrozen(pid, uid, true);
+                    freezeProcessSuccess = true;
+                    if (mUseDebug) {
+                        Slog.d(TAG, "  freeze process: " + logInfo);
+                    }
+                } catch (RuntimeException e) {
+                    Slog.w(TAG, " *unable to freeze process pid=" + pid + " "
+                            + app.processName + ": " + e);
+                    if (mUseDebug) {
+                        Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
+                                "unable to freeze process: " + logInfo);
+                        Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
+                    }
+                    unFreezeProcessLocked(app, expectedPid);
                 }
-                freezeProcessSuccess = true;
-            } else {
-                Slog.d(TAG,
-                        " *skip freeze process: skip reason: unable to freeze process's binder. " +
-                        logInfo);
+            } else if (mUseDebug) {
+                Slog.d(TAG, " *skip freeze process: unable to freeze binder. " + logInfo);
             }
-        } catch (RuntimeException e) {
-            Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER,
-                    "unable to freeze process: " + logInfo);
-            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
-            Slog.w(TAG, "  unbale to freeze process: " + logInfo);
-        }
 
-        if (mUseDebug) {
-            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER); // end of freeze process
-            Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER); // end of app info
+            if (mUseDebug) {
+                Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
+                Trace.traceEnd(Trace.TRACE_TAG_ACTIVITY_MANAGER);
+            }
+
+            if (freezeProcessSuccess) {
+                synchronized (mLock) {
+                    mFrozenPids.put(expectedPid, app);
+                    updateActiveStateLocked();
+                }
+            } else {
+                removePidFromPackageLocked(packageName, expectedPid);
+            }
+            return freezeProcessSuccess;
         }
-        return freezeProcessSuccess;
     }
 
-    public boolean isMainProcess(String packageName) {
-        return !packageName.contains(":");
+    private void removePidFromPackageLocked(String packageName, int pid) {
+        synchronized (mLock) {
+            final SparseArray<ProcessRecord> freezeList = mPackagesSelfLocked.get(packageName);
+            if (freezeList != null) {
+                freezeList.remove(pid);
+            }
+        }
+    }
+
+    public boolean isMainProcess(String processName) {
+        return processName != null && !processName.contains(":");
     }
 
     public void startFreeze(String packageName, int freezeReason) {
@@ -711,88 +761,119 @@ public class ProcessFreezerManager {
     }
 
     private void startFreezeInternal(String packageName, int freezeReason) {
-        if (!isMainProcess(packageName)) {
+        if (!mUseFreezerManager || !isMainProcess(packageName)) {
             return;
         }
 
-        if (packageContainKey(packageName)) {
-            // make sure that already triggered freeze.
-            Slog.d(TAG, "Already triggered freeze for " + packageName);
-            return;
-        }
-
-        // Avoid cross launch
-        startUnfreezeAll();
-        SparseArray<ProcessRecord> needFreezeProcesses = findNeedFreezeProcessesLocked(packageName);
-        if (needFreezeProcesses.size() == 0) {
-            if (mUseDebug) {
-                Slog.d(TAG,
-                        "skip freeze: skip reason: No proper processes to freeze for " +
-                        packageName);
+        synchronized (mLock) {
+            if (!mUseFreezerManager || mPackagesSelfLocked.contains(packageName)) {
+                if (mUseDebug && mUseFreezerManager) {
+                    Slog.d(TAG, "Already triggered freeze for " + packageName);
+                }
+                return;
             }
+        }
+
+        final SparseArray<ProcessRecord> needFreezeProcesses =
+                findNeedFreezeProcessesLocked(packageName);
+
+        synchronized (mLock) {
+            if (!mUseFreezerManager) {
+                return;
+            }
+            if (mPackagesSelfLocked.contains(packageName)) {
+                if (mUseDebug) {
+                    Slog.d(TAG, "Already triggered freeze for " + packageName);
+                }
+                return;
+            }
+
+            startUnfreezeAllLocked();
+            if (needFreezeProcesses.size() == 0) {
+                if (mUseDebug) {
+                    Slog.d(TAG, "skip freeze: No proper processes to freeze for " + packageName);
+                }
+                return;
+            }
+            final Handler handler = ensureHandlerLocked();
+            mProcessFreezeRecordLocked.put(packageName, freezeReason);
+            mPackagesSelfLocked.put(packageName, needFreezeProcesses);
+            updateActiveStateLocked();
+            handler.removeEqualMessages(REPORT_UNFREEZE_PROCESS_MSG, packageName);
+            handler.sendMessage(handler.obtainMessage(
+                    FROZEN_AND_UPDATE_PROCESS_MSG, freezeReason, 0, packageName));
+            handler.sendMessageDelayed(handler.obtainMessage(
+                    REPORT_UNFREEZE_PROCESS_MSG, TIMEOUT_LAUNCH_UNFREEZE,
+                    0, packageName), mLaunchTimeout);
+        }
+    }
+
+    @GuardedBy("mLock")
+    private void startUnfreezeAllLocked() {
+        ArrayList<String> packageNameList = mPackagesSelfLocked.getAllKeys();
+        for (String packageName : packageNameList) {
+            startUnfreezeInternalLocked(packageName, CROSS_LAUNCH_UNFREEZE);
+        }
+    }
+
+    public void startUnfreeze(ProcessRecordInternal app, int unfreezeReason) {
+        if (!mHasActiveState || app == null || !isMainProcess(app.processName)) {
             return;
         }
-        addFreezeRecordLocked(packageName, freezeReason);
-        addPackageLocked(packageName, needFreezeProcesses);
-        mFreezerManagerHandler.sendMessage(mFreezerManagerHandler.obtainMessage(
-                FROZEN_AND_UPDATE_PROCESS_MSG, freezeReason, 0 /* unused */, packageName));
-        startTimeoutUnfreeze(packageName);
-    }
-
-    private void startTimeoutUnfreeze(String packageName){
-        // add a timeout unfreeze mechanism
-        mFreezerManagerHandler.sendMessageDelayed(mFreezerManagerHandler.obtainMessage(
-                REPORT_UNFREEZE_PROCESS_MSG, TIMEOUT_LAUNCH_UNFREEZE, 0 /* unused */, packageName),
-                mLaunchTimeout);
-    }
-
-    private void removeTimeoutUnfreeze(String packageName){
-        // remove timeout unfreeze mechanism
-        mFreezerManagerHandler.removeMessages(REPORT_UNFREEZE_PROCESS_MSG, packageName);
-    }
-
-    private void startUnfreezeAll() {
-        ArrayList<String> packageNameList = getPackageNameListLocked();
-        for (String packageName : packageNameList) {
-            startUnfreezeInternal(packageName, CROSS_LAUNCH_UNFREEZE);
+        String packageName = app.processName;
+        if (app instanceof ProcessRecord) {
+            final ApplicationInfo info = ((ProcessRecord) app).info;
+            if (info != null && info.packageName != null) {
+                packageName = info.packageName;
+            }
         }
-    }
-
-    // unfreeze process that the application depends on when it launchs.
-    public void startUnfreezeService(ProcessRecordInternal app, int unfreezeReason) {
-        mFreezerManagerHandler.sendMessage(mFreezerManagerHandler.obtainMessage(
-                REPORT_UNFREEZE_SERVICE_MSG, unfreezeReason, 0 /* unused */, app));
+        startUnfreeze(packageName, unfreezeReason);
     }
 
     public void startUnfreeze(String packageName, int unfreezeReason) {
-        startUnfreezeInternal(packageName, unfreezeReason);
+        if (!mHasActiveState || packageName == null) {
+            return;
+        }
+        synchronized (mLock) {
+            startUnfreezeInternalLocked(packageName, unfreezeReason);
+        }
     }
 
-    private void startUnfreezeInternal(String packageName, int unfreezeReason) {
-        if (!packageContainKey(packageName)) {
+    @GuardedBy("mLock")
+    private void startUnfreezeInternalLocked(String packageName, int unfreezeReason) {
+        if (mFreezerManagerHandler == null || !mPackagesSelfLocked.contains(packageName)) {
             return;
         }
 
-        removeTimeoutUnfreeze(packageName);
+        final Integer freezeReason = mProcessFreezeRecordLocked.get(packageName);
         if (unfreezeReason == COMPLETE_LAUNCH_UNFREEZE) {
-            int freezeReason = getFreezeRecordLocked(packageName);
+            if (freezeReason == null) {
+                return;
+            }
+            mProcessFreezeRecordLocked.remove(packageName);
+            mFreezerManagerHandler.removeEqualMessages(REPORT_UNFREEZE_PROCESS_MSG, packageName);
             if (freezeReason == WARM_LAUNCH_FREEZE) {
                 mFreezerManagerHandler.sendMessage(mFreezerManagerHandler.obtainMessage(
-                        REPORT_UNFREEZE_PROCESS_MSG, unfreezeReason, 0 /* unused */, packageName));
+                        REPORT_UNFREEZE_PROCESS_MSG, unfreezeReason, 0, packageName));
             } else {
                 mFreezerManagerHandler.sendMessageDelayed(mFreezerManagerHandler.obtainMessage(
-                        REPORT_UNFREEZE_PROCESS_MSG, unfreezeReason, 0 /* unused */, packageName),
+                        REPORT_UNFREEZE_PROCESS_MSG, unfreezeReason, 0, packageName),
                         mDelayUnfreezeTimeout);
             }
         } else {
+            mProcessFreezeRecordLocked.remove(packageName);
+            mFreezerManagerHandler.removeEqualMessages(FROZEN_AND_UPDATE_PROCESS_MSG, packageName);
+            mFreezerManagerHandler.removeEqualMessages(REPORT_UNFREEZE_PROCESS_MSG, packageName);
             mFreezerManagerHandler.sendMessage(mFreezerManagerHandler.obtainMessage(
-                    REPORT_UNFREEZE_PROCESS_MSG, unfreezeReason, 0 /* unused */, packageName));
+                    REPORT_UNFREEZE_PROCESS_MSG, unfreezeReason, 0, packageName));
         }
     }
 
     public boolean useFreezerManager() {
-        synchronized(mPhenotypeFlagLock) {
-            return mUseFreezerManager;
-        }
+        return mUseFreezerManager;
+    }
+
+    public boolean hasActiveState() {
+        return mHasActiveState;
     }
 }

@@ -37,6 +37,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.android.internal.util.lunaris.LunarisBarSettings
+import com.android.systemui.statusbar.featurepods.popups.shared.model.PopupActionRole
+import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipId
+import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupContentModel
+import com.android.systemui.statusbar.featurepods.popups.ui.model.SystemEventKind
 import kotlin.math.min
 
 internal data class LunarisBarSquircle(val radius: Dp) : Shape {
@@ -66,14 +71,68 @@ internal data class LunarisBarSquircle(val radius: Dp) : Shape {
     }
 }
 
-internal fun lunarisBarExpandedShape(
-    settings: com.android.internal.util.lunaris.LunarisBarSettings
-): Shape =
-    when (settings.expandedShape) {
-        0 -> RoundedCornerShape(48.dp)
-        1 -> RoundedCornerShape(settings.cornerRadius.dp)
-        else -> LunarisBarSquircle(settings.cornerRadius.dp)
+internal fun lunarisBarExpandedRadiusDp(
+    settings: LunarisBarSettings,
+    content: PopupContentModel? = null,
+    chipId: PopupChipId? = null,
+): Dp {
+    if (settings.isCustomRadius) {
+        return settings.cornerRadius.dp
     }
+    return when (content) {
+        is PopupContentModel.Media -> 42.dp
+        is PopupContentModel.ScreenRecord -> 44.dp
+        is PopupContentModel.Alarm,
+        is PopupContentModel.Stopwatch -> 44.dp
+        is PopupContentModel.Flashlight,
+        is PopupContentModel.Info,
+        is PopupContentModel.LiveScore,
+        is PopupContentModel.Utility -> 38.dp
+        is PopupContentModel.SystemEvent ->
+            when (content.kind) {
+                SystemEventKind.Timer,
+                SystemEventKind.Recording,
+                SystemEventKind.Ringer,
+                SystemEventKind.Dnd,
+                SystemEventKind.Unlock,
+                SystemEventKind.Hotspot,
+                SystemEventKind.Vpn,
+                SystemEventKind.NowPlaying -> 44.dp
+                SystemEventKind.Bluetooth ->
+                    if (content.bluetoothBatteries.isEmpty()) 44.dp else 38.dp
+                SystemEventKind.Charging ->
+                    if (content.chargingDetails.isEmpty()) 44.dp else 38.dp
+                SystemEventKind.Call -> {
+                    val isIncoming =
+                        content.actions.any { it.role == PopupActionRole.AnswerCall }
+                    if (isIncoming) 44.dp else 38.dp
+                }
+                SystemEventKind.Ongoing ->
+                    if (content.live == null && (content.progress != null || content.indeterminate))
+                        44.dp
+                    else 38.dp
+                SystemEventKind.Notification,
+                SystemEventKind.RecentApps -> 38.dp
+            }
+        PopupContentModel.None -> 38.dp
+        null -> 42.dp
+    }
+}
+
+internal fun lunarisBarExpandedShape(
+    settings: LunarisBarSettings,
+    content: PopupContentModel? = null,
+    chipId: PopupChipId? = null,
+): Shape {
+    val radius = lunarisBarExpandedRadiusDp(settings, content, chipId)
+    if (!settings.isCustomRadius) {
+        return RoundedCornerShape(radius)
+    }
+    return when (settings.expandedShape) {
+        2 -> LunarisBarSquircle(radius)
+        else -> RoundedCornerShape(radius)
+    }
+}
 
 internal fun lunarisBarScaledShape(shape: Shape, width: Float, height: Float): Shape =
     object : Shape {
@@ -120,7 +179,7 @@ internal fun LunarisBarSurface(
         if (resting) colors.miniSurface.copy(alpha = settings.collapsedOpacity)
         else if (mini) colors.miniSurface else colors.surface
     val foreground = if (mini) colors.miniContent else colors.content
-    val blur = !mini && settings.enabled("capsule_blur", false)
+    val blur = !mini && settings.isCapsuleBlur
     val elevation = if (settings.shadow(colors.dark)) settings.shadowElevation.dp else 0.dp
     val restBlend = restingProgress?.coerceIn(0f, 1f)?.takeIf { resting && mini }
     val blendedBorder =
@@ -160,7 +219,7 @@ internal fun LunarisBarSurface(
             } else if (blur) {
                 PopupBlurBackground(
                     shape = shape,
-                    overlayColor = surfaceColor.copy(alpha = surfaceColor.alpha * 0.55f).toArgb(),
+                    overlayColor = surfaceColor.copy(alpha = surfaceColor.alpha * 0.62f).toArgb(),
                     fallbackColor = surfaceColor.toArgb(),
                     modifier = Modifier.matchParentSize(),
                     blurAlpha = blurAlpha,

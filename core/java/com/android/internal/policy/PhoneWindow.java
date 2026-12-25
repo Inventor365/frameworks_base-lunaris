@@ -34,7 +34,6 @@ import static android.view.WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATIO
 import static android.view.WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS;
 import static android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
 import static android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
-import static android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 import static android.view.WindowManager.LayoutParams.PRIVATE_FLAG_EDGE_TO_EDGE_ENFORCED;
 import static android.view.WindowManager.LayoutParams.PRIVATE_FLAG_FORCE_DRAW_BAR_BACKGROUNDS;
 import static android.view.WindowManager.LayoutParams.PRIVATE_FLAG_NO_MOVE_ANIMATION;
@@ -391,6 +390,8 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
     boolean mDecorFitsSystemWindows = true;
 
     boolean mEdgeToEdgeEnforced;
+
+    boolean mForceCutoutFullscreen;
 
     private final ProxyOnBackInvokedDispatcher mProxyOnBackInvokedDispatcher;
 
@@ -2535,7 +2536,20 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
             System.out.println(s);
         }
 
-        mEdgeToEdgeEnforced = isEdgeToEdgeEnforced(appInfo, true /* local */, a);
+        mIsFloating = a.getBoolean(R.styleable.Window_windowIsFloating, false);
+
+        mForceCutoutFullscreen = false;
+        if (!mIsFloating && ActivityManager.isSystemReady()) {
+            try {
+                final String packageName = getContext().getBasePackageName();
+                mForceCutoutFullscreen =
+                        ActivityManager.getService().shouldForceCutoutFullscreen(packageName);
+            } catch (RemoteException e) {
+            }
+        }
+
+        mEdgeToEdgeEnforced = mForceCutoutFullscreen
+                || isEdgeToEdgeEnforced(appInfo, true /* local */, a);
         if (mEdgeToEdgeEnforced) {
             getAttributes().privateFlags |= PRIVATE_FLAG_EDGE_TO_EDGE_ENFORCED;
             mDecorFitsSystemWindows = false;
@@ -2543,12 +2557,11 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
             mNavigationBarDividerColor = Color.TRANSPARENT;
             // mNavigationBarColor is not reset here because it might be used to draw the scrim.
         }
-        if (CompatChanges.isChangeEnabled(OVERRIDE_LAYOUT_IN_DISPLAY_CUTOUT_MODE)
-                && !isOptingOutEdgeToEdgeEnforcement(appInfo, true /* local */, a)) {
+        if (mForceCutoutFullscreen
+                || (CompatChanges.isChangeEnabled(OVERRIDE_LAYOUT_IN_DISPLAY_CUTOUT_MODE)
+                        && !isOptingOutEdgeToEdgeEnforcement(appInfo, true /* local */, a))) {
             getAttributes().privateFlags |= PRIVATE_FLAG_OVERRIDE_LAYOUT_IN_DISPLAY_CUTOUT_MODE;
         }
-
-        mIsFloating = a.getBoolean(R.styleable.Window_windowIsFloating, false);
 
         // For floating windows that are *allowed* to fill the screen (like Wear) content
         // should still be wrapped if they're not explicitly requested as fullscreen.
@@ -2586,7 +2599,7 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
             setFlags(FLAG_FULLSCREEN, FLAG_FULLSCREEN & (~getForcedWindowFlags()));
         }
 
-        if (a.getBoolean(R.styleable.Window_windowTranslucentStatus,
+        if (!mForceCutoutFullscreen && a.getBoolean(R.styleable.Window_windowTranslucentStatus,
                 false)) {
             setFlags(FLAG_TRANSLUCENT_STATUS, FLAG_TRANSLUCENT_STATUS
                     & (~getForcedWindowFlags()));
@@ -2679,7 +2692,7 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
             }
         }
         if (!targetPreQ) {
-            mEnsureStatusBarContrastWhenTransparent = a.getBoolean(
+            mEnsureStatusBarContrastWhenTransparent = !mForceCutoutFullscreen && a.getBoolean(
                     R.styleable.Window_enforceStatusBarContrast, false);
             mEnsureNavigationBarContrastWhenTransparent = a.getBoolean(
                     R.styleable.Window_enforceNavigationBarContrast, true);
@@ -2688,7 +2701,10 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
         // Non-floating windows on high end devices must put up decor beneath the system bars and
         // therefore must know about visibility changes of those.
         if (!mIsFloating) {
-            if (!targetPreL && a.getBoolean(
+            if (mForceCutoutFullscreen) {
+                setFlags(FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
+                        FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS | FLAG_TRANSLUCENT_STATUS);
+            } else if (!targetPreL && a.getBoolean(
                     R.styleable.Window_windowDrawsSystemBarBackgrounds,
                     false)) {
                 setFlags(FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
@@ -2732,14 +2748,8 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
             params.layoutInDisplayCutoutMode = mode;
         }
 
-        if (ActivityManager.isSystemReady()) {
-            try {
-                String packageName = context.getBasePackageName();
-                if (ActivityManager.getService().shouldForceCutoutFullscreen(packageName)){
-                    params.layoutInDisplayCutoutMode = LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                }
-            } catch (RemoteException e) {
-            }
+        if (mForceCutoutFullscreen) {
+            params.layoutInDisplayCutoutMode = LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         }
 
         if (mAlwaysReadCloseOnTouchAttr || getContext().getApplicationInfo().targetSdkVersion
@@ -4087,6 +4097,9 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
 
     @Override
     public void setStatusBarContrastEnforced(boolean ensureContrast) {
+        if (mForceCutoutFullscreen) {
+            ensureContrast = false;
+        }
         mEnsureStatusBarContrastWhenTransparent = ensureContrast;
         if (mDecor != null) {
             mDecor.updateColorViews(null, false /* animate */);
@@ -4135,7 +4148,27 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
     }
 
     @Override
+    public void setFlags(int flags, int mask) {
+        if (mForceCutoutFullscreen && !mIsFloating) {
+            if ((mask & FLAG_TRANSLUCENT_STATUS) != 0) {
+                flags &= ~FLAG_TRANSLUCENT_STATUS;
+            }
+            if ((mask & FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS) != 0) {
+                flags |= FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
+            }
+        }
+        super.setFlags(flags, mask);
+    }
+
+    @Override
     public void setAttributes(WindowManager.LayoutParams params) {
+        if (mForceCutoutFullscreen && !mIsFloating) {
+            params.layoutInDisplayCutoutMode = LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            params.flags &= ~FLAG_TRANSLUCENT_STATUS;
+            params.flags |= FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
+            params.privateFlags |= PRIVATE_FLAG_EDGE_TO_EDGE_ENFORCED
+                    | PRIVATE_FLAG_OVERRIDE_LAYOUT_IN_DISPLAY_CUTOUT_MODE;
+        }
         super.setAttributes(params);
         if (mDecor != null) {
             mDecor.updateLogTag(params);

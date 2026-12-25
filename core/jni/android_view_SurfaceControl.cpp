@@ -895,10 +895,12 @@ static void nativeSetBlurRegions(JNIEnv* env, jclass clazz, jlong transactionObj
 
     std::vector<BlurRegion> blurRegionVector;
     const int size = regionsLength;
-    float region[10];
+    float region[14];
     for (int i = 0; i < size; i++) {
         jfloatArray regionArray = (jfloatArray)env->GetObjectArrayElement(regions, i);
-        env->GetFloatArrayRegion(regionArray, 0, 10, region);
+        const jsize arrayLen = env->GetArrayLength(regionArray);
+        const jsize copyLen = arrayLen >= 14 ? 14 : 10;
+        env->GetFloatArrayRegion(regionArray, 0, copyLen, region);
         float blurRadius = region[0];
         float alpha = region[1];
         float left = region[2];
@@ -909,6 +911,10 @@ static void nativeSetBlurRegions(JNIEnv* env, jclass clazz, jlong transactionObj
         float cornerRadiusTR = region[7];
         float cornerRadiusBL = region[8];
         float cornerRadiusBR = region[9];
+        float refraction = copyLen >= 14 ? region[10] : 0.0f;
+        float bevelWidth = copyLen >= 14 ? region[11] : 0.0f;
+        float chromatic = copyLen >= 14 ? region[12] : 0.0f;
+        float edgePower = copyLen >= 14 ? region[13] : 0.0f;
 
         blurRegionVector.push_back(BlurRegion{.blurRadius = static_cast<uint32_t>(blurRadius),
                                               .cornerRadiusTL = cornerRadiusTL,
@@ -919,7 +925,11 @@ static void nativeSetBlurRegions(JNIEnv* env, jclass clazz, jlong transactionObj
                                               .left = static_cast<int>(left),
                                               .top = static_cast<int>(top),
                                               .right = static_cast<int>(right),
-                                              .bottom = static_cast<int>(bottom)});
+                                              .bottom = static_cast<int>(bottom),
+                                              .refraction = refraction,
+                                              .bevelWidth = bevelWidth,
+                                              .chromatic = chromatic,
+                                              .edgePower = edgePower});
     }
 
     transaction->setBlurRegions(ctrl, blurRegionVector);

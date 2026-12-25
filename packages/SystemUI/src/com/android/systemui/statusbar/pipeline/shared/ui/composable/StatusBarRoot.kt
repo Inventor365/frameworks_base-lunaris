@@ -353,16 +353,18 @@ fun StatusBarRoot(
                                 collapseForShade = statusBarViewModel.collapsePopupChips,
                                 mediaTransitionChip = statusBarViewModel.mediaTransitionChip,
                                 eventTransitionChip = statusBarViewModel.eventTransitionChip,
+                                isStatusBarVisible = statusBarViewModel.isStatusBarVisibleForPopup,
                                 onMediaControlPopupVisibilityChanged = { popupShowing ->
                                     mediaHierarchyManager.isMediaControlPopupShowing =
                                         popupShowing
                                 },
                                 onIslandBoundsChanged = iconFader::update,
-                                onIslandSwipeBoundsChanged = { bounds ->
+                                onIslandSwipeBoundsChanged = { bounds, handlesSwipeDown ->
                                     phoneStatusBarView.setIslandSwipeBounds(
                                         bounds?.let {
                                             android.graphics.RectF(it.left, it.top, it.right, it.bottom)
                                         },
+                                        handlesSwipeDown,
                                     )
                                 },
                                 onIslandActiveChanged = { active ->

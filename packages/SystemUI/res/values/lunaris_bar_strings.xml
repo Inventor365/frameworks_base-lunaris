@@ -32,4 +32,27 @@
     <string name="lunaris_bar_palette_night">Dark theme palette</string>
     <string name="lunaris_bar_media_favorite">Favorite</string>
     <string name="lunaris_bar_media_output">Audio output</string>
+    <string name="lunaris_bar_unmute">Unmute</string>
+    <string name="lunaris_bar_mute">Mute</string>
+    <string name="lunaris_bar_silent_mode">Silent Mode</string>
+    <string name="lunaris_bar_vibrate_mode">Vibrate</string>
+    <string name="lunaris_bar_ring_mode">Ring Mode</string>
+    <string name="lunaris_bar_dnd_turn_off">Turn off</string>
+    <string name="lunaris_bar_end_route">End Route</string>
+    <string name="lunaris_bar_speaker">Speaker</string>
+    <string name="lunaris_bar_record_call">Record</string>
+    <string name="lunaris_bar_stop_recording">Stop recording</string>
+    <string name="lunaris_bar_message">Message</string>
+    <string name="lunaris_bar_live_confirmed">Confirmed</string>
+    <string name="lunaris_bar_live_preparing">Preparing</string>
+    <string name="lunaris_bar_live_on_the_way">On the way</string>
+    <string name="lunaris_bar_live_delivered">Delivered</string>
+    <string name="lunaris_bar_live_finding">Finding driver</string>
+    <string name="lunaris_bar_live_picking_up">Driver on the way</string>
+    <string name="lunaris_bar_live_in_trip">On trip</string>
+    <string name="lunaris_bar_live_arrived">Driver is here</string>
+    <string name="lunaris_bar_live_time">Time</string>
+    <string name="lunaris_bar_live_distance">Distance</string>
+    <string name="lunaris_bar_live_arrival">Arrival</string>
+    <string name="lunaris_bar_live_pin">PIN</string>
 </resources>

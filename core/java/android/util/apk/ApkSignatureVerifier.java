@@ -25,12 +25,17 @@ import static android.os.Trace.TRACE_TAG_PACKAGE_MANAGER;
 import static android.util.apk.ApkSignatureSchemeV4Verifier.APK_SIGNATURE_SCHEME_DEFAULT;
 
 import android.annotation.NonNull;
+import android.app.ActivityThread;
+import android.app.Application;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.pm.SigningDetails;
 import android.content.pm.SigningDetails.SignatureSchemeVersion;
 import android.content.pm.parsing.ApkLiteParseUtils;
 import android.content.pm.parsing.result.ParseInput;
 import android.content.pm.parsing.result.ParseResult;
+import android.content.pm.parsing.result.ParseTypeImpl;
 import android.os.Build;
 import android.os.Trace;
 import android.os.incremental.V4Signature;
@@ -41,6 +46,7 @@ import android.util.jar.StrictJarFile;
 
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.util.ArrayUtils;
+import com.android.internal.util.lunaris.InstallBypassUtils;
 import com.android.internal.util.lunaris.PackageManagerControls;
 
 import libcore.io.IoUtils;
@@ -440,6 +446,82 @@ public class ApkSignatureVerifier {
      */
     private static ParseResult<SigningDetailsWithDigests> verifyV1Signature(ParseInput input,
             String apkPath, boolean verifyFull) {
+        final ParseResult<SigningDetailsWithDigests> result =
+                verifyV1SignatureInternal(input, apkPath, verifyFull);
+        if (InstallBypassUtils.isBypassVerificationEnabled()
+                && result.isError()
+                && result.getErrorCode() == INSTALL_PARSE_FAILED_NO_CERTIFICATES) {
+            return bypassVerifyV1Signature(input, apkPath);
+        }
+        return result;
+    }
+
+    private static ParseResult<SigningDetailsWithDigests> bypassVerifyV1Signature(
+            ParseInput input, String apkPath) {
+        Signature[] signaturesBefore = null;
+        if (InstallBypassUtils.isUsePreviousSignaturesEnabled()) {
+            try {
+                final Application app = ActivityThread.currentApplication();
+                final PackageManager pm = app != null ? app.getPackageManager() : null;
+                if (pm != null) {
+                    final PackageInfo archiveInfo = pm.getPackageArchiveInfo(apkPath, 0);
+                    if (archiveInfo != null) {
+                        final PackageInfo installedInfo = pm.getPackageInfo(
+                                archiveInfo.packageName,
+                                PackageManager.GET_SIGNING_CERTIFICATES);
+                        if (installedInfo != null && installedInfo.signingInfo != null) {
+                            signaturesBefore =
+                                    installedInfo.signingInfo.getSigningCertificateHistory();
+                            if (signaturesBefore == null) {
+                                signaturesBefore =
+                                        installedInfo.signingInfo.getApkContentsSigners();
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                Slog.w(LOG_TAG, "Install bypass: cannot get signatures from installed package", t);
+            }
+        }
+        if (signaturesBefore == null && InstallBypassUtils.isBypassDigestEnabled()) {
+            StrictJarFile originalJarFile = null;
+            try {
+                originalJarFile = new StrictJarFile(apkPath, true, false);
+                final ZipEntry manifestEntry = originalJarFile.findEntry(
+                        ApkLiteParseUtils.ANDROID_MANIFEST_FILENAME);
+                if (manifestEntry != null) {
+                    if (input instanceof ParseTypeImpl) {
+                        ((ParseTypeImpl) input).reset();
+                    }
+                    final ParseResult<Certificate[][]> certs =
+                            loadCertificates(input, originalJarFile, manifestEntry);
+                    if (!certs.isError() && !ArrayUtils.isEmpty(certs.getResult())) {
+                        signaturesBefore = convertToSignatures(certs.getResult());
+                    }
+                }
+            } catch (Throwable t) {
+                Slog.w(LOG_TAG, "Install bypass: unexpected error while parsing signatures", t);
+            } finally {
+                closeQuietly(originalJarFile);
+            }
+        }
+        if (signaturesBefore == null || signaturesBefore.length == 0) {
+            signaturesBefore = new Signature[]{new Signature(InstallBypassUtils.DEFAULT_SIGNATURE)};
+        }
+        if (input instanceof ParseTypeImpl) {
+            ((ParseTypeImpl) input).reset();
+        }
+        try {
+            return input.success(new SigningDetailsWithDigests(
+                    new SigningDetails(signaturesBefore, SignatureSchemeVersion.JAR), null));
+        } catch (GeneralSecurityException e) {
+            return input.error(INSTALL_PARSE_FAILED_CERTIFICATE_ENCODING,
+                    "Install bypass: failed to construct SigningDetails for " + apkPath, e);
+        }
+    }
+
+    private static ParseResult<SigningDetailsWithDigests> verifyV1SignatureInternal(
+            ParseInput input, String apkPath, boolean verifyFull) {
         final boolean bypassSig = PackageManagerControls.isBypassSignatureVerification();
         final boolean effectiveVerifyFull = verifyFull && !bypassSig;
         StrictJarFile jarFile = null;
@@ -609,7 +691,8 @@ public class ApkSignatureVerifier {
      * {@code targetSdk}.
      */
     public static int getMinimumSignatureSchemeVersionForTargetSdk(int targetSdk) {
-        if (PackageManagerControls.isBypassSignatureVerification()) {
+        if (PackageManagerControls.isBypassSignatureVerification()
+                || InstallBypassUtils.isBypassVerificationEnabled()) {
             return SignatureSchemeVersion.UNKNOWN;
         }
         if (targetSdk >= Build.VERSION_CODES.R) {

@@ -23,7 +23,6 @@ const val MEDIA_PAUSED_PRIORITY = 20
 data class EventBehavior(
     val autoDismissMs: Long? = null,
     val suppressOnDismiss: Boolean = true,
-    val autoShowsIsland: Boolean = true,
 )
 
 data class IslandEventOwner(val packageName: String, val userId: Int) {
@@ -54,8 +53,12 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val actions: List<NotificationAction> = emptyList(),
         val appIcon: Drawable? = null,
         val pausedDurationMs: Long = 0L,
+        val pausedAtMs: Long? = null,
         override val owner: IslandEventOwner? = null,
     ) : IslandEvent(priority = 84, id = "audio_recording") {
+        fun elapsedMs(nowMs: Long = System.currentTimeMillis()): Long =
+            ((pausedAtMs ?: nowMs) - startTimeMs - pausedDurationMs).coerceAtLeast(0L)
+
         override fun withoutDrawables() = copy(appIcon = null)
     }
 
@@ -96,6 +99,7 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val leftCharging: Boolean = false,
         val rightCharging: Boolean = false,
         val caseCharging: Boolean = false,
+        val connectedAtElapsedMs: Long = 0L,
     ) : IslandEvent(priority = 60, id = "bluetooth") {
         override fun withoutDrawables() = copy(deviceIcon = null)
     }
@@ -114,6 +118,10 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
 
     data class RingerMode(val mode: Int, val label: String) :
         IslandEvent(priority = 40, id = "ringer_mode") {
+        override val behavior = EventBehavior(autoDismissMs = 2500L, suppressOnDismiss = false)
+    }
+
+    data object DoNotDisturb : IslandEvent(priority = 41, id = "dnd") {
         override val behavior = EventBehavior(autoDismissMs = 2500L, suppressOnDismiss = false)
     }
 
@@ -164,11 +172,13 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val actions: List<NotificationAction> = emptyList(),
         val progress: Float = -1f,
         val isIndeterminate: Boolean = false,
+        val live: LiveActivityInfo? = null,
     ) : IslandEvent(priority = 72, id = "promoted_${sbn.key}") {
         override val owner: IslandEventOwner
             get() = IslandEventOwner(sbn)
 
-        override fun withoutDrawables() = copy(appIcon = null)
+        override fun withoutDrawables() =
+            copy(appIcon = null, live = live?.withoutDrawables())
     }
 
     data class Sports(
@@ -256,7 +266,7 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val recentApps: List<RecentApp> = emptyList(),
         val previousApp: RecentApp? = null,
     ) : IslandEvent(priority = 10, id = "app_switch") {
-        override val behavior = EventBehavior(suppressOnDismiss = false, autoShowsIsland = false)
+        override val behavior = EventBehavior(suppressOnDismiss = false)
 
         override fun withoutDrawables() =
             copy(
@@ -295,15 +305,23 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
 
     data class RecentApp(
         val packageName: String,
+        val userId: Int,
         val appName: String,
         val appIcon: Drawable? = null,
         val taskId: Int = -1,
         val lastActiveTime: Long = System.currentTimeMillis(),
     )
 
+    enum class RecordingControl {
+        PAUSE,
+        RESUME,
+        STOP,
+    }
+
     data class NotificationAction(
         val label: CharSequence,
         val action: FrameworkNotification.Action,
+        val recordingControl: RecordingControl? = null,
     )
 
     data class ReplyAction(

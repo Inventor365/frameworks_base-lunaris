@@ -29,6 +29,8 @@ interface MediaSessionModel {
     /** Unique identifier. */
     val key: Any
 
+    val packageName: String
+
     val appName: String
 
     val appIcon: Icon

@@ -2113,22 +2113,16 @@ public abstract class OomAdjuster {
         }
 
         ProcessFreezerManager freezer = ProcessFreezerManager.getInstance();
-        if (freezer != null && freezer.useFreezerManager()) {
+        if (freezer != null && freezer.hasActiveState()) {
             // unfreeze process if user press home key before the first frame appeared
             if ((state.getSetAdj() >= ProcessList.FOREGROUND_APP_ADJ &&
-                        state.getSetAdj() <= ProcessList.VISIBLE_APP_ADJ) &&
-                        state.getCurAdj() > ProcessList.VISIBLE_APP_ADJ) {
-                freezer.startUnfreeze(state.processName,
+                        state.getSetAdj() <= ProcessList.VISIBLE_APP_MAX_ADJ) &&
+                        state.getCurAdj() > ProcessList.VISIBLE_APP_MAX_ADJ) {
+                freezer.startUnfreeze(state,
                         ProcessFreezerManager.INTERRUPT_LAUNCH_UNFREEZE);
             }
             // check whether process/service that launching app depend on is in the freeze list
-            if (state.getSetAdj() >= state.getCurAdj() &&
-                        state.getCurAdj() <= ProcessList.VISIBLE_APP_ADJ) {
-                if (freezer.checkNeedFreezeProcessLocked(state)) {
-                    freezer.startUnfreezeService(state,
-                            ProcessFreezerManager.DEPEND_LAUNCH_UNFREEZE);
-                }
-            }
+            freezer.unfreezeProcessIfNeeded(state);
         }
 
         int changes = 0;

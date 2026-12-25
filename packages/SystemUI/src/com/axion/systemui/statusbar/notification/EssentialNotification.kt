@@ -18,7 +18,9 @@ package com.axion.systemui.statusbar.notification
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.Person
 import android.net.Uri
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.text.TextUtils
@@ -43,10 +45,14 @@ class EssentialNotification {
         private const val EXTRA_MESSAGES = "android.messages"
         private const val EXTRA_TEXT_LINES = "android.textLines"
 
-        @JvmStatic
-        fun getKeyFromSbn(sbn: StatusBarNotification?): String {
-            return sbn?.let { "${it.packageName}_${it.uid}_${it.id}" } ?: ""
-        }
+        private val CALL_CATEGORIES = setOf(
+            Notification.CATEGORY_CALL,
+            Notification.CATEGORY_MISSED_CALL,
+            Notification.CATEGORY_VOICEMAIL
+        )
+        private val CALL_CHANNEL_HINTS = listOf("call", "voicemail")
+        private val CALL_PACKAGE_HINTS = listOf("dialer", "telecom", "incallui")
+        private val CALL_DETAIL_DELIMITERS = charArrayOf('·', '•', '\n')
 
         @JvmStatic
         fun isNeedCreateConversationChannel(packageName: String): Boolean {
@@ -72,35 +78,28 @@ class EssentialNotification {
         private set
     var isGroupSummaryNotification: Boolean = false
         private set
-    var isInheritEssential: Boolean = false
+    var isGroupConversation: Boolean = false
+        private set
+    var conversationTitle: String? = null
+        private set
     val contents: MutableList<String> = mutableListOf()
     val senderInfos: MutableList<String> = mutableListOf()
+    val personUris: MutableSet<String> = mutableSetOf()
+    val messageSenderNames: MutableSet<String> = mutableSetOf()
+    val messageSenderUris: MutableSet<String> = mutableSetOf()
 
-    constructor(sbn: StatusBarNotification?, channel: NotificationChannel?, fillContents: Boolean) {
-        sbn?.let {
-            userId = it.user.identifier
-            packageName = it.packageName
-            key = getKeyFromSbn(it)
-            if (fillContents) {
-                it.notification?.let { notif -> fillContentsAndSender(notif) }
-            }
-        }
-        this.sbn = sbn
-        updateNotificationChannel(channel)
-    }
-
-    constructor(sbn: StatusBarNotification?, ranking: NotificationListenerService.Ranking?, fillContents: Boolean) {
-        sbn?.let {
-            userId = it.user.identifier
-            packageName = it.packageName
-            key = getKeyFromSbn(it)
-            if (fillContents) {
-                it.notification?.let { notif -> fillContentsAndSender(notif) }
-            }
-        }
+    constructor(sbn: StatusBarNotification, ranking: NotificationListenerService.Ranking?) {
         this.sbn = sbn
         this.ranking = ranking
+        userId = sbn.user.identifier
+        packageName = sbn.packageName
+        key = sbn.key
         updateNotificationChannel(ranking?.channel)
+        fillContentsAndSender(sbn.notification)
+        ranking?.conversationShortcutInfo?.let { shortcut ->
+            fillSender(shortcut.label)
+            shortcut.persons?.forEach { fillPerson(it) }
+        }
     }
 
     constructor(key: String?) {
@@ -113,31 +112,81 @@ class EssentialNotification {
         fillContent(bundle.getCharSequence(EXTRA_TEXT, null))
         fillContent(bundle.getCharSequence(EXTRA_SUB_TEXT, null))
         fillContent(bundle.getCharSequence(EXTRA_BIG_TEXT, null))
-        fillSender(bundle.getCharSequence(EXTRA_CONVERSATION_TITLE, null))
 
-        @Suppress("UNCHECKED_CAST")
+        if (isCallNotification(notification, bundle)) {
+            for (extra in listOf(EXTRA_TITLE, EXTRA_TEXT, EXTRA_SUB_TEXT, EXTRA_BIG_TEXT)) {
+                fillCallSender(bundle.getCharSequence(extra, null))
+            }
+        }
+
+        fillPerson(bundle.getParcelable(Notification.EXTRA_CALL_PERSON, Person::class.java))
+        bundle.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, Person::class.java)
+            ?.forEach { fillPerson(it) }
+        @Suppress("DEPRECATION")
+        bundle.getStringArray(Notification.EXTRA_PEOPLE)?.forEach { uri ->
+            uri?.let { personUris.add(it) }
+        }
+
+        @Suppress("DEPRECATION")
         (bundle.get(EXTRA_MESSAGES) as? Array<*>)?.forEach { msg ->
-            (msg as? android.os.Bundle)?.let { msgBundle ->
-                fillSender(msgBundle.getCharSequence("sender"))
+            (msg as? Bundle)?.let { msgBundle ->
+                val person = msgBundle.getParcelable("sender_person", Person::class.java)
+                val name = sanitizeText(person?.name ?: msgBundle.getCharSequence("sender"))
+                if (name.isNotEmpty()) {
+                    senderInfos.add(name)
+                    messageSenderNames.add(name)
+                }
+                person?.uri?.let {
+                    personUris.add(it)
+                    messageSenderUris.add(it)
+                }
                 fillContent(msgBundle.getCharSequence("text"))
             }
         }
+
+        val title = sanitizeText(bundle.getCharSequence(EXTRA_CONVERSATION_TITLE, null))
+            .takeIf { it.isNotEmpty() }
+        conversationTitle = title
+        isGroupConversation =
+            if (bundle.containsKey(Notification.EXTRA_IS_GROUP_CONVERSATION)) {
+                bundle.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION)
+            } else {
+                title != null && messageSenderNames.any { !it.equals(title, ignoreCase = true) }
+            }
+        if (!isGroupConversation) fillSender(title)
+    }
+
+    private fun isCallNotification(notification: Notification, extras: Bundle): Boolean {
+        return notification.category in CALL_CATEGORIES ||
+            extras.containsKey(Notification.EXTRA_CALL_PERSON) ||
+            extras.containsKey(Notification.EXTRA_CALL_TYPE) ||
+            CALL_CHANNEL_HINTS.any { channelId?.contains(it, ignoreCase = true) == true } ||
+            CALL_PACKAGE_HINTS.any { packageName?.contains(it, ignoreCase = true) == true }
+    }
+
+    private fun fillCallSender(charSequence: CharSequence?) {
+        charSequence?.split(*CALL_DETAIL_DELIMITERS)?.forEach { fillSender(it) }
+    }
+
+    private fun fillPerson(person: Person?) {
+        fillSender(person?.name)
+        person?.uri?.let { personUris.add(it) }
     }
 
     private fun fillSender(charSequence: CharSequence?) {
-        charSequence?.let { senderInfos.add(it.toString()) }
+        sanitizeText(charSequence).takeIf { it.isNotEmpty() }?.let { senderInfos.add(it) }
     }
 
     private fun fillContent(charSequence: CharSequence?) {
-        charSequence?.let { contents.add(it.toString()) }
+        sanitizeText(charSequence).takeIf { it.isNotEmpty() }?.let { contents.add(it) }
     }
 
     private fun fillContentAndSender(charSequence: CharSequence?) {
-        charSequence?.let {
-            contents.add(it.toString())
-            senderInfos.add(it.toString())
-        }
+        fillContent(charSequence)
+        fillSender(charSequence)
     }
+
+    fun hasSenderMetadata(): Boolean = senderInfos.isNotEmpty() || personUris.isNotEmpty()
 
     private fun updateNotificationChannel(channel: NotificationChannel?) {
         notificationChannel = channel
@@ -154,7 +203,6 @@ class EssentialNotification {
     }
 
     fun canBeEssentialNotification(): Boolean {
-        if (isInheritEssential) return true
         return isImportantNotification() && ringtone != null && hasNotificationContent()
     }
 

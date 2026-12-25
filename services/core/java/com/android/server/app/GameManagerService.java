@@ -70,6 +70,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Message;
+import android.os.ParcelFileDescriptor;
 import android.os.PermissionEnforcer;
 import android.os.PowerManagerInternal;
 import android.os.Process;
@@ -96,6 +97,7 @@ import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.os.BackgroundThread;
 import com.android.internal.util.ArrayUtils;
 import com.android.internal.util.FrameworkStatsLog;
+import com.android.internal.util.lunaris.GameDriverUtils;
 import com.android.server.LocalServices;
 import com.android.server.ServiceThread;
 import com.android.server.SystemService;
@@ -225,6 +227,8 @@ public final class GameManagerService extends IGameManagerService.Stub {
             };
         }
     }
+
+    private final GameDriverStore mGameDriverStore = new GameDriverStore();
 
     public GameManagerService(Context context) {
         this(context, createServiceThread().getLooper());
@@ -2285,6 +2289,46 @@ public final class GameManagerService extends IGameManagerService.Stub {
             Slog.v(TAG, "toggleGameDefaultFrameRate : " + isEnabled);
             this.toggleGameDefaultFrameRateUnchecked(isEnabled);
         }
+    }
+
+    private void enforceSystemCaller() {
+        if (UserHandle.getAppId(Binder.getCallingUid()) != Process.SYSTEM_UID) {
+            throw new SecurityException("Only the system can manage game drivers");
+        }
+    }
+
+    @Override
+    public String installGameDriver(String name, ParcelFileDescriptor source) {
+        try (ParcelFileDescriptor fd = source) {
+            enforceSystemCaller();
+            return mGameDriverStore.install(name, fd);
+        } catch (IOException e) {
+            Slog.e(TAG, "Failed to install game driver", e);
+            throw new IllegalStateException("Failed to install game driver");
+        }
+    }
+
+    @Override
+    public void removeGameDriver(String driverId) {
+        enforceSystemCaller();
+        if (!GameDriverUtils.isValidDriverId(driverId)) {
+            throw new IllegalArgumentException("Invalid driver id");
+        }
+        final long token = Binder.clearCallingIdentity();
+        try {
+            GameDriverUtils.clearDriver(mContext.getContentResolver(), driverId);
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+        if (!mGameDriverStore.remove(driverId)) {
+            throw new IllegalStateException("Failed to remove game driver");
+        }
+    }
+
+    @Override
+    public Bundle getGameDrivers() {
+        enforceSystemCaller();
+        return mGameDriverStore.list();
     }
 
     private void toggleGameDefaultFrameRateUnchecked(boolean isEnabled) {

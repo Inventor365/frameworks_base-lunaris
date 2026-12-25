@@ -46,6 +46,7 @@ import com.android.systemui.volume.dialog.ringer.ui.viewmodel.RingerViewModelSta
 import com.android.systemui.volume.dialog.ringer.ui.viewmodel.VolumeDialogRingerDrawerViewModel
 import com.android.systemui.volume.dialog.ui.binder.ViewBinder
 import com.android.systemui.volume.dialog.ui.utils.suspendAnimate
+import com.android.systemui.volume.dialog.ui.view.VolumeDialogBackgroundView
 import com.android.systemui.volume.dialog.ui.viewmodel.VolumeDialogViewModel
 import javax.inject.Inject
 import kotlin.properties.Delegates
@@ -120,6 +121,9 @@ constructor(
         drawerContainer.setTransitionListener(ringerDrawerTransitionListener)
         volumeDialogBackgroundView.background = volumeDialogBackgroundView.background.mutate()
         ringerBackgroundView.background = ringerBackgroundView.background.mutate()
+        if (volumeDialogBackgroundView is VolumeDialogBackgroundView) {
+            volumeDialogBackgroundView.setRingerBackgroundView(ringerBackgroundView)
+        }
         launchTraced("VDRVB#addTouchableBounds") {
             dialogViewModel.addTouchableBounds(ringerBackgroundView)
         }
@@ -142,8 +146,13 @@ constructor(
 
                         // Set up view background and visibility
                         drawerContainer.visibility = View.VISIBLE
-                        (volumeDialogBackgroundView.background as GradientDrawable).cornerRadii =
-                            bottomCornerRadii
+                        if (
+                            (volumeDialogBackgroundView as? VolumeDialogBackgroundView)
+                                ?.isBlurActive() != true
+                        ) {
+                            (volumeDialogBackgroundView.background as GradientDrawable)
+                                .cornerRadii = bottomCornerRadii
+                        }
                         when (uiModel.drawerState) {
                             is RingerDrawerState.Initial -> {
                                 drawerContainer.animateAndBindDrawerButtons(

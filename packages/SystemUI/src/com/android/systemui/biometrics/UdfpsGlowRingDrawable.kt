@@ -23,8 +23,6 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.os.Looper
-import android.os.UserHandle
-import android.provider.Settings
 import android.view.animation.PathInterpolator
 import com.android.systemui.res.R
 import kotlin.math.roundToInt
@@ -104,14 +102,5 @@ class UdfpsGlowRingDrawable(context: Context) : Drawable() {
         const val SCALE = 1.5f
         private const val INTRO_SCALE = 0.88f
         private const val INTRO_DURATION = 450L
-
-        fun isDefaultIcon(context: Context, iconsInstalled: Boolean): Boolean =
-            !iconsInstalled ||
-                Settings.System.getIntForUser(
-                    context.contentResolver,
-                    Settings.System.UDFPS_ICON,
-                    0,
-                    UserHandle.USER_CURRENT,
-                ) == 0
     }
 }

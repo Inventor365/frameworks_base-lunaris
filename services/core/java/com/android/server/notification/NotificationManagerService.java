@@ -4742,8 +4742,13 @@ public class NotificationManagerService extends SystemService {
         public @NonNull List<String> getUnsupportedAdjustmentTypes() {
             checkCallerIsSystemOrSystemUiOrShell();
             synchronized (mNotificationLock) {
-                return new ArrayList(mAssistants.getUnsupportedAdjustments(
-                        UserHandle.getUserId(Binder.getCallingUid())));
+                final List<String> unsupported = new ArrayList<>(
+                        mAssistants.getUnsupportedAdjustments(
+                                UserHandle.getUserId(Binder.getCallingUid())));
+                if (notificationClassification() && notificationClassificationUi()) {
+                    unsupported.remove(KEY_TYPE);
+                }
+                return unsupported;
             }
         }
 
@@ -7720,6 +7725,21 @@ public class NotificationManagerService extends SystemService {
     }
 
     @GuardedBy("mNotificationLock")
+    private void classifyNotificationLocked(@NonNull NotificationRecord r) {
+        if (!(notificationClassification() && notificationClassificationUi())) {
+            return;
+        }
+        final int type = NotificationClassifier.classify(r);
+        if (type == Adjustment.TYPE_OTHER) {
+            return;
+        }
+        final Bundle signals = new Bundle();
+        signals.putInt(KEY_TYPE, type);
+        applyAdjustmentLocked(r, new Adjustment(r.getSbn().getPackageName(), r.getKey(), signals,
+                "classify", r.getUserId()), false);
+    }
+
+    @GuardedBy("mNotificationLock")
     private void applyAdjustmentLocked(NotificationRecord r, Adjustment adjustment,
             boolean isPosted) {
         if (r == null) {
@@ -10215,6 +10235,8 @@ public class NotificationManagerService extends SystemService {
                             pkg, id, tag, userId, notification.toString(),
                             enqueueStatus, appProvided);
                 }
+
+                classifyNotificationLocked(r);
 
                 // tell the assistant service about the notification
                 if (mAssistants.isEnabled()) {
@@ -12863,12 +12885,14 @@ public class NotificationManagerService extends SystemService {
                     denied.addAll(mDeniedAdjustments.get(userId));
                 }
             }
+            @UserIdInt int classificationUserId = userId;
             if (getUserProfiles().isProfileUser(userId, mContext)) {
                 final @UserIdInt int parentId = getUserProfiles().getProfileParentId(userId,
                         mContext);
                 if (mDeniedAdjustments.containsKey(parentId)) {
                     denied.addAll(mDeniedAdjustments.get(parentId));
                 }
+                classificationUserId = parentId;
 
                 // Managed profiles only: if the setting hasn't been explicitly set for this
                 // profile, then also consider KEY_TYPE (classification) denied.
@@ -12876,6 +12900,9 @@ public class NotificationManagerService extends SystemService {
                         && !mClassificationPrefSetByUsers.contains(userId)) {
                     denied.add(KEY_TYPE);
                 }
+            }
+            if (!mClassificationPrefSetByUsers.contains(classificationUserId)) {
+                denied.add(KEY_TYPE);
             }
             return denied;
         }
@@ -13442,13 +13469,12 @@ public class NotificationManagerService extends SystemService {
             }
             HashSet<String> disabledAdjustments =
                     mNasUnsupported.getOrDefault(userId, new HashSet<>());
-            if (supported) {
-                disabledAdjustments.remove(key);
-            } else {
-                disabledAdjustments.add(key);
-            }
+            final boolean changed = supported
+                    ? disabledAdjustments.remove(key) : disabledAdjustments.add(key);
             mNasUnsupported.put(userId, disabledAdjustments);
-            handleSavePolicyFile();
+            if (changed) {
+                handleSavePolicyFile();
+            }
         }
 
         @GuardedBy("mNotificationLock")

@@ -133,8 +133,7 @@ internal fun LunarisBarMediaPopup(model: MediaControlChipModel, seekBarStyle: Me
                         model.songName?.toString(),
                         model.artistName?.toString(),
                     ),
-                cornerRadius =
-                    if (settings.expandedShape == 0) 48.dp else settings.cornerRadius.dp,
+                cornerRadius = if (settings.isCustomRadius) settings.cornerRadius.dp else 42.dp,
                 enabled = settings.enabled("status_glow", true) && !settings.isReducedMotion,
                 origin = DpOffset(48.dp, 48.dp),
             )

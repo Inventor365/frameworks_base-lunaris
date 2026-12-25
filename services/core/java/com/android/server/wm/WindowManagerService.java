@@ -812,6 +812,9 @@ public class WindowManagerService extends IWindowManager.Stub
     @GuardedBy("mGlobalLock")
     boolean mLockscreenWallpaperZoomEnabled = true;
 
+    @GuardedBy("mGlobalLock")
+    boolean mDialogBounceEnabled = true;
+
     final EmbeddedWindowController mEmbeddedWindowController;
     final AnrController mAnrController;
 
@@ -849,6 +852,8 @@ public class WindowManagerService extends IWindowManager.Stub
                 Settings.System.getUriFor(Settings.System.WALLPAPER_ZOOM_ENABLED);
         private final Uri mLockscreenWallpaperZoomEnabledUri =
                 Settings.System.getUriFor(Settings.System.LOCKSCREEN_WALLPAPER_ZOOM_ENABLED);
+        private final Uri mDialogBounceAnimationUri =
+                Settings.System.getUriFor(Settings.System.DIALOG_BOUNCE_ANIMATION);
         private final Uri mImmersiveModeConfirmationsUri =
                 Settings.Secure.getUriFor(Settings.Secure.IMMERSIVE_MODE_CONFIRMATIONS);
         private final Uri mDisableSecureWindowsUri =
@@ -888,6 +893,8 @@ public class WindowManagerService extends IWindowManager.Stub
             resolver.registerContentObserver(mWallpaperZoomEnabledUri, false, this,
                     UserHandle.USER_ALL);
             resolver.registerContentObserver(mLockscreenWallpaperZoomEnabledUri, false, this,
+                    UserHandle.USER_ALL);
+            resolver.registerContentObserver(mDialogBounceAnimationUri, false, this,
                     UserHandle.USER_ALL);
             resolver.registerContentObserver(mImmersiveModeConfirmationsUri, false, this,
                     UserHandle.USER_ALL);
@@ -966,6 +973,11 @@ public class WindowManagerService extends IWindowManager.Stub
                 return;
             }
 
+            if (mDialogBounceAnimationUri.equals(uri)) {
+                updateDialogBounceEnabled();
+                return;
+            }
+
             if (mMagnifyImeEnabledUri.equals(uri)) {
                 updateMagnifyIme();
             }
@@ -996,6 +1008,15 @@ public class WindowManagerService extends IWindowManager.Stub
             updateDisableSecureWindows();
             updateMagnifyIme();
             updateWallpaperZoomEnabled();
+            updateDialogBounceEnabled();
+        }
+
+        void updateDialogBounceEnabled() {
+            synchronized (mGlobalLock) {
+                mDialogBounceEnabled = Settings.System.getIntForUser(
+                        mContext.getContentResolver(), Settings.System.DIALOG_BOUNCE_ANIMATION,
+                        1, mCurrentUserId) != 0;
+            }
         }
 
         void updateWallpaperZoomEnabled() {
@@ -3082,7 +3103,7 @@ public class WindowManagerService extends IWindowManager.Stub
             @Nullable SurfaceControl.Transaction postDrawTransaction, int seqId) {
         //unfreeze process if the first frame appeared
         ProcessFreezerManager freezer = ProcessFreezerManager.getInstance();
-        if (freezer != null && freezer.useFreezerManager()) {
+        if (freezer != null && freezer.hasActiveState()) {
             freezer.startUnfreeze(session.mPackageName, ProcessFreezerManager.COMPLETE_LAUNCH_UNFREEZE);
         }
 
@@ -4088,6 +4109,7 @@ public class WindowManagerService extends IWindowManager.Stub
             // is correctly re-evaluated and applied for the new user.
             mSettingsObserver.updateMagnifyIme();
             mSettingsObserver.updateWallpaperZoomEnabled();
+            mSettingsObserver.updateDialogBounceEnabled();
         }
     }
 
@@ -9702,12 +9724,21 @@ public class WindowManagerService extends IWindowManager.Stub
             TaskDisplayArea homeTda = task.getDisplayArea();
             WindowState curFocusedWindow = getFocusedWindow();
             if (curFocusedWindow != null && homeTda != null
-                    && curFocusedWindow.isDescendantOf(homeTda)) {
+                    && curFocusedWindow.isDescendantOf(homeTda)
+                    && !isHomeOnlyBehindFloatingTask(task, homeTda, curFocusedWindow)) {
                 return;
             }
         }
 
         mAtmService.setFocusedTask(task.mTaskId, touchedActivity);
+    }
+
+    private static boolean isHomeOnlyBehindFloatingTask(@NonNull Task homeTask,
+            @NonNull TaskDisplayArea homeTda, @NonNull WindowState focusedWindow) {
+        final Task focusedTask = focusedWindow.getTask();
+        return focusedTask != null && focusedTask.getRootTask().isFloatingOrganizedRootTask()
+                && homeTda.getRootTask(t -> t.isVisibleRequested() && !t.isAlwaysOnTop())
+                        == homeTask.getRootTask();
     }
 
     @VisibleForTesting

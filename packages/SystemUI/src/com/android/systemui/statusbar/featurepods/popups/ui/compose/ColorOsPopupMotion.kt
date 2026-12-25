@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipId
+import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupContentModel
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -68,6 +70,8 @@ internal fun ColorOsPopupMotion(
     fastEnter: Boolean,
     useRedesignedMediaBackground: Boolean,
     allowOutsideInteraction: Boolean,
+    popupContent: PopupContentModel? = null,
+    chipId: PopupChipId? = null,
     secondaryContent: @Composable () -> Unit,
     swipe: NotificationPopupSwipe? = null,
     content: @Composable () -> Unit,
@@ -165,8 +169,8 @@ internal fun ColorOsPopupMotion(
     }
 
     val popupShape =
-        remember(settings.expandedShape, settings.cornerRadius) {
-            lunarisBarExpandedShape(settings)
+        remember(settings.isCustomRadius, settings.expandedShape, settings.cornerRadius, popupContent, chipId) {
+            lunarisBarExpandedShape(settings, popupContent, chipId)
         }
     val contentBounds = Size(contentSize.width.toFloat(), contentSize.height.toFloat())
     val startScale =
@@ -208,7 +212,7 @@ internal fun ColorOsPopupMotion(
     val currentFrame by rememberUpdatedState(frame)
     val currentSecondary by rememberUpdatedState(secondaryBounds)
     val bodyAlpha = alpha.value * (1f - veil.value)
-    val blurNotification = swipe != null && settings.enabled("capsule_blur", false)
+    val blurNotification = swipe != null && settings.isCapsuleBlur
     val currentBodyAlpha by rememberUpdatedState(bodyAlpha)
     val canInteract = isVisible && bodyAlpha >= 0.5f
     val surfaceAlpha =
@@ -227,6 +231,12 @@ internal fun ColorOsPopupMotion(
     Layout(
         modifier =
             Modifier.fillMaxSize()
+                .lunarisBarDepth(
+                    radius = lunarisBarExpandedRadiusDp(settings, popupContent, chipId) * cardScale,
+                    alpha = { surfaceAlpha * revealFraction },
+                ) {
+                    frame
+                }
                 .onGloballyPositioned {
                     view.getLocationOnScreen(screenLocation)
                     screenOffset = Offset(screenLocation[0].toFloat(), screenLocation[1].toFloat())

@@ -21,7 +21,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -35,13 +34,13 @@ import android.os.Looper;
 import android.os.UserHandle;
 import android.os.UserManager;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.res.ResourcesCompat;
 
-import com.android.internal.util.lunaris.Utils;
 import com.android.systemui.Dependency;
 import com.android.systemui.res.R;
 import com.android.systemui.tuner.TunerService;
@@ -58,24 +57,19 @@ public abstract class UdfpsIconDrawable extends Drawable {
     private static final String TAG = "UdfpsIconDrawable";
     private static final boolean DEBUG = false;
     
-    private static final String UDFPS_ICON = "system:" + Settings.System.UDFPS_ICON;
     private static final String UDFPS_ICON_TYPE = "system:" + Settings.System.UDFPS_ICON_TYPE;
     private static final String UDFPS_CUSTOM_ICON_PATH = "system:" + Settings.System.UDFPS_CUSTOM_FP_ICON_PATH;
     
-    private static final int ICON_TYPE_PREBUILT = 0;
-    private static final int ICON_TYPE_CUSTOM = 1;
     private static final int MAX_IMAGE_SIZE = 2 * 1024 * 1024;
     private static final int MAX_DIMENSION = 400;
     
-    private final String udfpsResourcesPackage = "com.lunaris.udfps.icons";
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
 
     @NonNull private final Context mContext;
     private Drawable mUdfpsDrawable;
-    private Resources udfpsRes;
-    private String[] mUdfpsIcons;
     private String mLastLoadedCustomPath = null;
-    private int mCurrentIconType = ICON_TYPE_PREBUILT;
+    private boolean mUseCustomImage = false;
+    private String mThemeIconPackage;
     private boolean mIsVisible = true;
     private boolean mIsDestroyed = false;
 
@@ -101,17 +95,6 @@ public abstract class UdfpsIconDrawable extends Drawable {
     }
 
     private void init() {
-        if (Utils.isPackageInstalled(mContext, udfpsResourcesPackage)) {
-            try {
-                PackageManager pm = mContext.getPackageManager();
-                udfpsRes = pm.getResourcesForApplication(udfpsResourcesPackage);
-                int res = udfpsRes.getIdentifier("udfps_icons", "array", udfpsResourcesPackage);
-                mUdfpsIcons = udfpsRes.getStringArray(res);
-            } catch (PackageManager.NameNotFoundException e) {
-                Log.e(TAG, "UDFPS package not found", e);
-            }
-        }
-
         if (isUserUnlocked()) {
             setupAfterUnlock();
         } else {
@@ -124,27 +107,18 @@ public abstract class UdfpsIconDrawable extends Drawable {
     private void setupAfterUnlock() {
         if (mIsDestroyed) return;
 
-        try {
-            mCurrentIconType = Settings.System.getIntForUser(
-                    mContext.getContentResolver(),
-                    Settings.System.UDFPS_ICON_TYPE,
-                    ICON_TYPE_PREBUILT,
-                    UserHandle.USER_CURRENT
-            );
-        } catch (Exception e) {
-            Log.w(TAG, "Failed to read UDFPS_ICON_TYPE, using default", e);
-            mCurrentIconType = ICON_TYPE_PREBUILT;
-        }
+        mUseCustomImage = UdfpsThemes.hasCustomImage(mContext);
 
         if (!mTunableRegistered) {
             mTunable = (key, newValue) -> {
                 if (mIsDestroyed) return;
 
                 if (UDFPS_ICON_TYPE.equals(key)) {
-                    int iconType = newValue == null ? ICON_TYPE_PREBUILT : Integer.parseInt(newValue);
-                    mCurrentIconType = iconType;
+                    int iconType = newValue == null
+                            ? UdfpsThemes.ICON_TYPE_THEME : Integer.parseInt(newValue);
+                    mUseCustomImage = UdfpsThemes.hasCustomImage(mContext);
 
-                    if (mCurrentIconType == ICON_TYPE_PREBUILT) {
+                    if (iconType == UdfpsThemes.ICON_TYPE_THEME) {
                         runOnMainThread(() -> {
                             if (!mIsDestroyed) {
                                 try {
@@ -163,14 +137,17 @@ public abstract class UdfpsIconDrawable extends Drawable {
                     }
 
                     updateIcon();
-                } else if (UDFPS_ICON.equals(key)) {
-                    if (mCurrentIconType == ICON_TYPE_PREBUILT) {
+                } else if (UdfpsThemes.SETTING.equals(key)) {
+                    // Also written on e.g. wallpaper color changes; only reload for a new icon.
+                    if (!mUseCustomImage && !TextUtils.equals(mThemeIconPackage,
+                            UdfpsThemes.overlayPackage(mContext, UdfpsThemes.CATEGORY_ICON))) {
                         updateIcon();
                     }
                 } else if (UDFPS_CUSTOM_ICON_PATH.equals(key)) {
-                    String newPath = newValue;
-                    if (mCurrentIconType == ICON_TYPE_CUSTOM &&
-                            (newPath == null || !newPath.equals(mLastLoadedCustomPath))) {
+                    boolean useCustomImage = UdfpsThemes.hasCustomImage(mContext);
+                    if (useCustomImage != mUseCustomImage || (useCustomImage
+                            && !TextUtils.equals(newValue, mLastLoadedCustomPath))) {
+                        mUseCustomImage = useCustomImage;
                         mLastLoadedCustomPath = null;
                         updateIcon();
                     }
@@ -181,7 +158,7 @@ public abstract class UdfpsIconDrawable extends Drawable {
                 Dependency.get(TunerService.class).addTunable(
                         mTunable,
                         UDFPS_ICON_TYPE,
-                        UDFPS_ICON,
+                        UdfpsThemes.SETTING,
                         UDFPS_CUSTOM_ICON_PATH
                 );
                 mTunableRegistered = true;
@@ -234,10 +211,13 @@ public abstract class UdfpsIconDrawable extends Drawable {
         
         Drawable oldDrawable = mUdfpsDrawable;
         
-        if (mCurrentIconType == ICON_TYPE_CUSTOM) {
+        if (mUseCustomImage) {
             loadCustomIcon();
         } else {
-            loadPrebuiltIcon();
+            loadThemeIcon();
+        }
+        if (mUdfpsDrawable != null) {
+            mUdfpsDrawable.setBounds(getBounds());
         }
         
         runOnMainThread(() -> {
@@ -250,28 +230,17 @@ public abstract class UdfpsIconDrawable extends Drawable {
         });
     }
 
-    private void loadPrebuiltIcon() {
-        int selectedIcon = 0;
+    private void loadThemeIcon() {
+        mThemeIconPackage = UdfpsThemes.overlayPackage(mContext, UdfpsThemes.CATEGORY_ICON);
+        UdfpsThemes.Resource icon = UdfpsThemes.findDrawable(mContext, mThemeIconPackage,
+                UdfpsThemes.ICON);
         try {
-            selectedIcon = Settings.System.getIntForUser(mContext.getContentResolver(),
-                    Settings.System.UDFPS_ICON, 0,
-                    UserHandle.USER_CURRENT);
-        } catch (Exception e) {
-            Log.w(TAG, "Failed to read UDFPS_ICON, using default", e);
-        }
-        
-        if (selectedIcon == 0 || udfpsRes == null || mUdfpsIcons == null) {
+            mUdfpsDrawable = icon == null ? null
+                    : ResourcesCompat.getDrawable(icon.getResources(), icon.getId(), null);
+        } catch (Resources.NotFoundException e) {
+            Log.w(TAG, "Failed to load theme icon", e);
             mUdfpsDrawable = null;
-            return;
         }
-
-        if (selectedIcon < 0 || selectedIcon >= mUdfpsIcons.length) {
-            Log.w(TAG, "Invalid prebuilt icon index: " + selectedIcon);
-            mUdfpsDrawable = null;
-            return;
-        }
-        
-        mUdfpsDrawable = loadDrawable(udfpsRes, mUdfpsIcons[selectedIcon]);
     }
 
     public void onVisibilityChanged(boolean visible) {
@@ -585,14 +554,6 @@ public abstract class UdfpsIconDrawable extends Drawable {
             }
         }
         return mUdfpsDrawable;
-    }
-
-    private Drawable loadDrawable(Resources res, String resName) {
-        if (res == null || resName == null) {
-            return null;
-        }
-        int resId = res.getIdentifier(resName, "drawable", udfpsResourcesPackage);
-        return resId != 0 ? ResourcesCompat.getDrawable(res, resId, null) : null;
     }
 
     @Override

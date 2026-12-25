@@ -25,9 +25,11 @@ import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.lifecycle.ExclusiveActivatable
 import com.android.systemui.lifecycle.Hydrator
 import com.android.systemui.res.R
+import com.android.systemui.screenrecord.ScreenRecordCameraOverlay
 import com.android.systemui.screenrecord.data.model.ScreenRecordModel.Starting.Companion.toCountdownSeconds
 import com.android.systemui.statusbar.chips.screenrecord.domain.interactor.ScreenRecordChipInteractor
 import com.android.systemui.statusbar.chips.screenrecord.domain.model.ScreenRecordChipModel
+import com.android.systemui.statusbar.chips.screenrecord.domain.model.withRecordingStartTime
 import com.android.systemui.statusbar.featurepods.popups.ui.model.ChipIcon
 import com.android.systemui.statusbar.featurepods.popups.ui.model.ColorsModel
 import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipId
@@ -37,7 +39,6 @@ import com.android.systemui.statusbar.featurepods.popups.ui.viewmodel.StatusBarP
 import com.android.systemui.statusbar.featurepods.screenrecord.shared.model.ScreenRecordPopupModel
 import com.android.systemui.statusbar.featurepods.popups.shared.DynamicIslandFeatureSettings.SCREEN_RECORDING
 import com.android.systemui.statusbar.featurepods.popups.shared.DynamicIslandFeatureSettings.observeDynamicIslandFeatureEnabled
-import com.android.systemui.util.kotlin.pairwise
 import com.android.systemui.util.time.SystemClock
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -57,29 +58,40 @@ constructor(
 
     private val popupModel: Flow<ScreenRecordPopupModel?> =
         interactor.screenRecordState
-            .map { state ->
+            .withRecordingStartTime(systemClock)
+            .map { (state, startMs) ->
                 when (state) {
                     is ScreenRecordChipModel.DoingNothing -> null
                     is ScreenRecordChipModel.Starting ->
                         ScreenRecordPopupModel.Starting(
                             secondsUntilStarted = state.millisUntilStarted.toCountdownSeconds()
                         )
-                    is ScreenRecordChipModel.Recording ->
+                    is ScreenRecordChipModel.Recording -> {
+                        val pauseState = state.pauseState
+                        val isPaused = pauseState.isPaused
+                        val (isAudioMuted, isCameraOn) = state.controlState
                         ScreenRecordPopupModel.Recording(
-                            startElapsedRealtimeMs = systemClock.elapsedRealtime(),
+                            startElapsedRealtimeMs = startMs + pauseState.totalPausedMs,
+                            pausedDurationMs =
+                                if (isPaused) {
+                                    pauseState.activeTimeAt(systemClock.elapsedRealtime()) - startMs
+                                } else {
+                                    null
+                                },
+                            togglePaused =
+                                if (pauseState.canPause) {
+                                    { interactor.setPaused(!isPaused) }
+                                } else {
+                                    null
+                                },
                             stopRecording = interactor::stopRecording,
+                            isAudioMuted = isAudioMuted,
+                            toggleAudioMuted = { interactor.setAudioMuted(isAudioMuted != true) },
+                            isCameraOn = isCameraOn,
+                            toggleCamera = { interactor.setCameraOn(isCameraOn != true) },
+                            cameraFrames = ScreenRecordCameraOverlay.previewFrames,
                         )
-                }
-            }
-            .pairwise(initialValue = null)
-            .map { (old, new) ->
-                if (
-                    old is ScreenRecordPopupModel.Recording &&
-                        new is ScreenRecordPopupModel.Recording
-                ) {
-                    new.copy(startElapsedRealtimeMs = old.startElapsedRealtimeMs)
-                } else {
-                    new
+                    }
                 }
             }
 
@@ -106,8 +118,12 @@ constructor(
             return PopupChipModel.Hidden(PopupChipId.ScreenRecord)
         }
 
+        val isPaused = model is ScreenRecordPopupModel.Recording && model.isPaused
         val recordingDescription =
-            ContentDescription.Resource(R.string.screenrecord_ongoing_screen_only)
+            ContentDescription.Resource(
+                    if (isPaused) R.string.screenrecord_paused
+                    else R.string.screenrecord_ongoing_screen_only
+                )
                 .loadContentDescription(context)
 
         return PopupChipModel.Shown(
@@ -116,7 +132,9 @@ constructor(
                 listOf(
                     ChipIcon(
                         Icon.Resource(
-                            resId = R.drawable.ic_screenrecord,
+                            resId =
+                                if (isPaused) R.drawable.ic_screenrecord_pause
+                                else R.drawable.ic_screenrecord,
                             contentDescription = ContentDescription.Loaded(recordingDescription),
                         )
                     )
@@ -125,7 +143,10 @@ constructor(
                 when (model) {
                     is ScreenRecordPopupModel.Starting -> model.secondsUntilStarted.toString()
                     is ScreenRecordPopupModel.Recording ->
-                        context.getString(R.string.dynamic_island_screen_record_short)
+                        context.getString(
+                            if (isPaused) R.string.dynamic_island_event_paused
+                            else R.string.dynamic_island_screen_record_short
+                        )
                 },
             colors = ColorsModel.DynamicIslandAlert,
             contentDescription = recordingDescription,

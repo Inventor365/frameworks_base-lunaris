@@ -379,6 +379,14 @@
     <!-- Sleep Mode -->
     <string name="quick_settings_sleep_mode_label">Sleep Mode</string>
 
+    <!-- Blur QS tile -->
+    <string name="quick_settings_blur_label">Blur</string>
+    <string name="quick_settings_blur_strength_title">Blur strength</string>
+    <string name="quick_settings_blur_strength_value"><xliff:g id="percent" example="23">%1$d</xliff:g>%%</string>
+    <string name="quick_settings_blur_reset">Reset</string>
+    <string name="quick_settings_blur_turn_on">Turn on</string>
+    <string name="quick_settings_blur_turn_off">Turn off</string>
+
     <!-- Wifi Standard. -->
     <string name="status_bar_wifi_standard">Wifi Standard</string>
 
@@ -439,6 +447,17 @@
     <string name="dynamic_island_event_recording">Audio recording</string>
     <string name="dynamic_island_event_paused">Paused</string>
     <string name="dynamic_island_event_saved">Saved</string>
+    <string name="dynamic_island_recent_apps">Recent apps</string>
+    <string name="dynamic_island_recent_apps_count"><xliff:g id="count" example="3">%1$d</xliff:g> running</string>
+    <string name="dynamic_island_recent_apps_close">Close <xliff:g id="app_name" example="Calculator">%1$s</xliff:g></string>
+    <string name="dynamic_island_weather_alert">Weather alert</string>
+    <string name="dynamic_island_weather_notice_source">Based on the forecast, not an official warning</string>
+    <string name="dynamic_island_weather_feels_like">Feels like <xliff:g id="temperature" example="36">%1$s</xliff:g></string>
+    <string name="dynamic_island_weather_low">L <xliff:g id="temperature" example="25">%1$s</xliff:g></string>
+    <string name="dynamic_island_weather_high">H <xliff:g id="temperature" example="35">%1$s</xliff:g></string>
+    <string name="dynamic_island_calendar_no_events">No upcoming events</string>
+    <string name="dynamic_island_steps">Steps</string>
+    <string name="dynamic_island_steps_count"><xliff:g id="count" example="8,921">%1$s</xliff:g> steps</string>
     <string name="lunaris_qs_tile_folder">Tile folder</string>
     <string name="lunaris_qs_folder_open">Open tile folder</string>
     <string name="lunaris_qs_folder_edit">Edit tile folder</string>
@@ -505,4 +524,26 @@
     <string name="yuki_bypass_unsupported">Not supported on this device</string>
     <string name="yuki_night">Night charging</string>
     <string name="yuki_panel_settings">Settings</string>
+
+    <!-- File Dock -->
+    <string name="file_dock_title">File Dock</string>
+    <string name="file_dock_handle_description">Open File Dock</string>
+    <string name="file_dock_drop_here">Drop to save</string>
+    <string name="file_dock_empty">Drag text, images or files onto the dock edge to keep them here</string>
+    <string name="file_dock_hint">Tap to copy · Hold to drag into an app</string>
+    <string name="file_dock_paste">Add from clipboard</string>
+    <string name="file_dock_clear_all">Clear all</string>
+    <string name="file_dock_close">Close</string>
+    <string name="file_dock_remove">Remove</string>
+    <string name="file_dock_text_item">Text</string>
+    <string name="file_dock_copied">Copied to clipboard</string>
+    <string name="file_dock_clipboard_empty">Clipboard is empty</string>
+    <plurals name="file_dock_added">
+        <item quantity="one">Added %d item to File Dock</item>
+        <item quantity="other">Added %d items to File Dock</item>
+    </plurals>
+    <string name="file_dock_add_failed">Couldn\'t add to File Dock</string>
+
+    <!-- Link Cleaner -->
+    <string name="clipboard_clean_link">Clean link</string>
 </resources>

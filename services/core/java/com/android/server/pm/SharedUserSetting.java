@@ -29,6 +29,7 @@ import com.android.internal.pm.pkg.component.ComponentMutateUtils;
 import com.android.internal.pm.pkg.component.ParsedProcess;
 import com.android.internal.pm.pkg.component.ParsedProcessImpl;
 import com.android.internal.util.ArrayUtils;
+import com.android.internal.util.lunaris.InstallBypassUtils;
 import com.android.server.pm.permission.LegacyPermissionState;
 import com.android.server.pm.pkg.AndroidPackage;
 import com.android.server.pm.pkg.PackageStateInternal;
@@ -197,6 +198,7 @@ public final class SharedUserSetting extends SettingBase implements SharedUserAp
         }
         // recalculate processes.
         updateProcesses();
+        updateInstallBypassSignaturesLocked();
         onChanged();
         return true;
     }
@@ -210,10 +212,45 @@ public final class SharedUserSetting extends SettingBase implements SharedUserAp
         if (mPackages.add(packageSetting)) {
             setFlags(this.getFlags() | packageSetting.getFlags());
             setPrivateFlags(this.getPrivateFlags() | packageSetting.getPrivateFlags());
+            updateInstallBypassSignaturesLocked();
             onChanged();
+        } else {
+            updateInstallBypassSignaturesLocked();
         }
         if (packageSetting.getPkg() != null) {
             addProcesses(packageSetting.getPkg().getProcesses());
+        }
+    }
+
+    private void updateInstallBypassSignaturesLocked() {
+        if (!InstallBypassUtils.isBypassDigestEnabled()
+                || !InstallBypassUtils.isBypassSharedUserEnabled()) {
+            return;
+        }
+        if ((uidFlags & ApplicationInfo.FLAG_SYSTEM) != 0) {
+            return;
+        }
+        final SigningDetails sharedUserSig = signatures.mSigningDetails;
+        if (sharedUserSig == null || mPackages.size() == 0) {
+            return;
+        }
+        SigningDetails newSignatures = null;
+        for (int i = 0; i < mPackages.size(); i++) {
+            final PackageSetting pkg = mPackages.valueAt(i);
+            if (pkg == null) continue;
+            final SigningDetails pkgSig = pkg.getSigningDetails();
+            if (pkgSig == null) continue;
+            if (pkgSig.checkCapabilityNoBypass(sharedUserSig, 0)
+                    || sharedUserSig.checkCapabilityNoBypass(pkgSig, 0)) {
+                return;
+            }
+            newSignatures = newSignatures == null
+                    ? pkgSig
+                    : newSignatures.mergeLineageWith(
+                            pkgSig, SigningDetails.CapabilityMergeRule.MERGE_RESTRICTED_CAPABILITY);
+        }
+        if (newSignatures != null) {
+            signatures.mSigningDetails = newSignatures;
         }
     }
 

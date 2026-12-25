@@ -301,6 +301,7 @@ class ScreenRecordPermissionContentManager(
                 )
             },
             { screenRecordingStartStopInteractor.stopRecording(StopReason.STOP_UNKNOWN) },
+            { paused -> screenRecordingStartStopInteractor.setPaused(paused) },
         )
     }
 

@@ -17,7 +17,11 @@
 
 package com.android.systemui.qs.panels.ui.compose
 
+import android.graphics.BlurMaskFilter
+import android.graphics.Paint
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -37,21 +41,31 @@ import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -85,10 +99,24 @@ internal fun AxInteractiveTileContainer(
     removeContentDescription: String? = null,
     resizeContentDescription: String? = null,
     removable: Boolean = true,
+    badgeVisible: Boolean = true,
+    handleVisible: Boolean = resizable && tileState == Selected,
+    lifted: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val selected = tileState == Selected
     val borderAlpha = animateFloatAsState(if (selected) 1f else 0f)
+    val handleAlpha =
+        animateFloatAsState(if (handleVisible) 1f else 0f, label = "AxQsResizeHandleAlpha")
+    val lift =
+        animateFloatAsState(if (lifted) 1f else 0f, tween(220), label = "AxQsResizeLift")
+    val shadowRadius = with(LocalDensity.current) { 16.dp.toPx() }
+    val shadowPaint =
+        remember(shadowRadius) {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                maskFilter = BlurMaskFilter(shadowRadius, BlurMaskFilter.Blur.NORMAL)
+            }
+        }
     Box(modifier.zIndex(if (selected) 2f else 1f)) {
         Box(
             modifier =
@@ -102,14 +130,21 @@ internal fun AxInteractiveTileContainer(
                         horizontalPadding = selectionHorizontalPadding,
                         verticalPadding = selectionVerticalPadding,
                         alpha = { borderAlpha.value },
+                        handleAlpha = { handleAlpha.value },
+                        lift = { lift.value },
+                        shadowPaint = shadowPaint,
                     ),
             content = content,
         )
         if (removable) {
-            RemoveBadge(contentDescription = removeContentDescription, onClick = onRemoveClick)
+            RemoveBadge(
+                visible = badgeVisible,
+                contentDescription = removeContentDescription,
+                onClick = onRemoveClick,
+            )
         }
         ResizeHandle(
-            visible = selected && resizable,
+            visible = handleVisible,
             modifier = resizeHandleModifier,
             contentDescription = resizeContentDescription,
             onClick = onResizeClick,
@@ -118,15 +153,33 @@ internal fun AxInteractiveTileContainer(
 }
 
 @Composable
-private fun BoxScope.RemoveBadge(contentDescription: String?, onClick: () -> Unit) {
+private fun BoxScope.RemoveBadge(
+    visible: Boolean,
+    contentDescription: String?,
+    onClick: () -> Unit,
+) {
     val touchSize = LocalMinimumInteractiveComponentSize.current
+    val badgeAlpha =
+        animateFloatAsState(if (visible) 1f else 0f, tween(140), label = "AxQsRemoveBadgeAlpha")
+    val badgeScale =
+        animateFloatAsState(
+            targetValue = if (visible) 1f else 0.3f,
+            animationSpec =
+                if (visible) spring(dampingRatio = 0.55f, stiffness = 500f) else tween(160),
+            label = "AxQsRemoveBadgeScale",
+        )
     Box(
         modifier =
             Modifier.align(Alignment.TopEnd)
                 .offset(x = RemoveBadgeSize / 2, y = -RemoveBadgeSize / 2)
                 .size(touchSize)
                 .zIndex(2f)
-                .clickable(onClick = onClick)
+                .graphicsLayer {
+                    alpha = badgeAlpha.value
+                    scaleX = badgeScale.value
+                    scaleY = badgeScale.value
+                }
+                .clickable(enabled = visible, onClick = onClick)
                 .semantics { contentDescription?.let { this.contentDescription = it } }
                 .borderOnFocus(MaterialTheme.colorScheme.secondary, CornerSize(50)),
         contentAlignment = Alignment.Center,
@@ -183,8 +236,12 @@ private fun Modifier.selectionDecoration(
     horizontalPadding: Dp,
     verticalPadding: Dp,
     alpha: () -> Float,
+    handleAlpha: () -> Float,
+    lift: () -> Float,
+    shadowPaint: Paint,
 ): Modifier {
     return drawWithCache {
+        val shadowOffsetPx = 8.dp.toPx()
         val borderWidthPx = borderWidth.toPx()
         val handleWidthPx = handleWidth.toPx()
         val handleExtentPx = handleExtent.toPx()
@@ -193,11 +250,13 @@ private fun Modifier.selectionDecoration(
         val borderStroke = Stroke(borderWidthPx)
         val handleStroke = Stroke(handleWidthPx, cap = StrokeCap.Round, join = StrokeJoin.Round)
         val insetSize =
-            androidx.compose.ui.geometry.Size(
+            Size(
                 (size.width - horizontalPaddingPx * 2).coerceAtLeast(0f),
                 (size.height - verticalPaddingPx * 2).coerceAtLeast(0f),
             )
         val outline = shape.createOutline(insetSize, layoutDirection, this)
+        val outlinePath by
+            lazy(LazyThreadSafetyMode.NONE) { Path().apply { addOutline(outline) } }
         val capCenters = outline.handleCapCenters(layoutDirection, handleExtentPx)
         val handleLeft =
             if (layoutDirection == LayoutDirection.Ltr) {
@@ -213,9 +272,30 @@ private fun Modifier.selectionDecoration(
             }
         val handleTop = (insetSize.height - handleExtentPx).coerceAtLeast(0f)
         onDrawWithContent {
+            val currentLift = lift()
+            if (currentLift > 0f) {
+                inset(
+                    horizontalPaddingPx,
+                    verticalPaddingPx,
+                    horizontalPaddingPx,
+                    verticalPaddingPx,
+                ) {
+                    clipPath(outlinePath, ClipOp.Difference) {
+                        drawIntoCanvas { canvas ->
+                            shadowPaint.color =
+                                android.graphics.Color.argb((currentLift * 90).toInt(), 0, 0, 0)
+                            canvas.nativeCanvas.save()
+                            canvas.nativeCanvas.translate(0f, shadowOffsetPx)
+                            canvas.nativeCanvas.drawPath(outlinePath.asAndroidPath(), shadowPaint)
+                            canvas.nativeCanvas.restore()
+                        }
+                    }
+                }
+            }
             drawContent()
             val currentAlpha = alpha()
-            if (currentAlpha <= 0f) return@onDrawWithContent
+            val currentHandleAlpha = handleAlpha()
+            if (currentAlpha <= 0f && currentHandleAlpha <= 0f) return@onDrawWithContent
             inset(horizontalPaddingPx, verticalPaddingPx, horizontalPaddingPx, verticalPaddingPx) {
                 drawOutline(
                     outline = outline,
@@ -233,7 +313,7 @@ private fun Modifier.selectionDecoration(
                         outline = outline,
                         color = color,
                         style = handleStroke,
-                        alpha = currentAlpha,
+                        alpha = currentHandleAlpha,
                     )
                 }
                 capCenters?.let {
@@ -241,13 +321,13 @@ private fun Modifier.selectionDecoration(
                         color = color,
                         radius = handleWidthPx / 2,
                         center = it.first,
-                        alpha = currentAlpha,
+                        alpha = currentHandleAlpha,
                     )
                     drawCircle(
                         color = color,
                         radius = handleWidthPx / 2,
                         center = it.second,
-                        alpha = currentAlpha,
+                        alpha = currentHandleAlpha,
                     )
                 }
             }
@@ -323,6 +403,7 @@ internal fun Modifier.axQsResizeHandle(
     onResizeStopped: () -> Unit,
     onResize: (AxQsSpan) -> Unit,
     onResizeFinished: (AxQsSpan) -> Unit,
+    onSizeChanged: ((Size) -> Unit)? = null,
 ): Modifier {
     val currentSpan by rememberUpdatedState(span)
     val currentResolveSpan by rememberUpdatedState(resolveSpan)
@@ -331,40 +412,92 @@ internal fun Modifier.axQsResizeHandle(
     val currentOnResizeStopped by rememberUpdatedState(onResizeStopped)
     val currentOnResize by rememberUpdatedState(onResize)
     val currentOnResizeFinished by rememberUpdatedState(onResizeFinished)
+    val currentOnSizeChanged by rememberUpdatedState(onSizeChanged)
     val layoutDirection = LocalLayoutDirection.current
     val density = LocalDensity.current
     val columnStep = with(density) { (cellWidth + spacing).toPx().coerceAtLeast(1f) }
     val rowStep = with(density) { (rowHeight + spacing).toPx().coerceAtLeast(1f) }
+    val spacingPx = with(density) { spacing.toPx() }
 
     return pointerInput(id, layoutDirection, columnStep, rowStep) {
         var startSpan = currentSpan()
         var dragOffset = Offset.Zero
-        detectDragGestures(
-            onDragStart = {
-                currentOnResizeStarted()
-                startSpan = currentSpan()
-                dragOffset = Offset.Zero
-            },
-            onDragCancel = {
-                currentOnResize(startSpan)
-                currentOnResizeStopped()
-            },
-            onDragEnd = {
-                currentOnResizeFinished(currentSpan())
-                currentOnResizeStopped()
-            },
-        ) { change, amount ->
-            change.consume()
-            dragOffset += amount
-            val horizontalOffset =
-                if (layoutDirection == LayoutDirection.Ltr) dragOffset.x else -dragOffset.x
-            val target =
-                currentResolveSpan(
-                    startSpan,
-                    (horizontalOffset / columnStep).roundToInt(),
-                    (dragOffset.y / rowStep).roundToInt(),
-                )
-            if (target != currentSpan() && currentCanResize(target)) currentOnResize(target)
+        var minSize = Size.Zero
+        var maxSize = Size.Zero
+        var active = false
+
+        fun stop() {
+            if (!active) return
+            active = false
+            currentOnResizeStopped()
+        }
+
+        fun sizeOf(columns: Int, rows: Int) =
+            Size(columns * columnStep - spacingPx, rows * rowStep - spacingPx)
+
+        fun updateLimits() {
+            val spans =
+                listOf(-1 to -1, -1 to 0, 0 to -1, 0 to 0, 0 to 1, 1 to 0, 1 to 1).map { (x, y) ->
+                    currentResolveSpan(startSpan, x * RESIZE_LIMIT_CELLS, y * RESIZE_LIMIT_CELLS)
+                }
+            minSize = sizeOf(spans.minOf { it.columns }, spans.minOf { it.rows })
+            maxSize = sizeOf(spans.maxOf { it.columns }, spans.maxOf { it.rows })
+        }
+
+        try {
+            detectDragGestures(
+                onDragStart = {
+                    currentOnResizeStarted()
+                    active = true
+                    startSpan = currentSpan()
+                    dragOffset = Offset.Zero
+                    updateLimits()
+                },
+                onDragCancel = {
+                    currentOnResize(startSpan)
+                    stop()
+                },
+                onDragEnd = {
+                    currentOnResizeFinished(currentSpan())
+                    stop()
+                },
+            ) { change, amount ->
+                change.consume()
+                dragOffset += amount
+                val horizontalOffset =
+                    if (layoutDirection == LayoutDirection.Ltr) dragOffset.x else -dragOffset.x
+                currentOnSizeChanged?.let { onSizeChanged ->
+                    val startSize = sizeOf(startSpan.columns, startSpan.rows)
+                    onSizeChanged(
+                        Size(
+                            axQsRubberBand(
+                                startSize.width + horizontalOffset,
+                                minSize.width,
+                                maxSize.width,
+                                columnStep * RESIZE_STRETCH,
+                            ),
+                            axQsRubberBand(
+                                startSize.height + dragOffset.y,
+                                minSize.height,
+                                maxSize.height,
+                                rowStep * RESIZE_STRETCH,
+                            ),
+                        )
+                    )
+                }
+                val target =
+                    currentResolveSpan(
+                        startSpan,
+                        (horizontalOffset / columnStep).roundToInt(),
+                        (dragOffset.y / rowStep).roundToInt(),
+                    )
+                if (target != currentSpan() && currentCanResize(target)) currentOnResize(target)
+            }
+        } finally {
+            stop()
         }
     }
 }
+
+private const val RESIZE_LIMIT_CELLS = 100
+private const val RESIZE_STRETCH = 0.3f

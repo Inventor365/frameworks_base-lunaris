@@ -43,6 +43,12 @@ open class RecordingServiceStrings(private val res: Resources) {
         get() = res.getString(R.string.screenrecord_save_text)
     val ongoingRecordingWithAudio
         get() = res.getString(R.string.screenrecord_ongoing_screen_and_audio)
+    val pausedRecording
+        get() = res.getString(R.string.screenrecord_paused)
+    val pauseLabel
+        get() = res.getString(R.string.screenrecord_pause_label)
+    val resumeLabel
+        get() = res.getString(R.string.screenrecord_resume_label)
     val stopLabel
         get() = res.getString(R.string.screenrecord_stop_label)
     val shareLabel

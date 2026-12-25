@@ -262,6 +262,12 @@ public class MediaFocusControl implements PlayerFocusEnforcer {
                     focusOwner.dispatchFocusChange(AudioManager.AUDIOFOCUS_LOSS, "app suspension");
                 }
             }
+            for (FocusRequester focusOwner : mSeparateSoundStack) {
+                if (focusOwner.hasSameUid(uid) && focusOwner.hasSamePackage(packageName)) {
+                    clientsToRemove.add(focusOwner.getClientId());
+                    focusOwner.dispatchFocusChange(AudioManager.AUDIOFOCUS_LOSS, "app suspension");
+                }
+            }
             for (String clientToRemove : clientsToRemove) {
                 // update the stack but don't signal the change.
                 removeFocusStackEntry(clientToRemove, false, true);
@@ -271,6 +277,11 @@ public class MediaFocusControl implements PlayerFocusEnforcer {
 
     /*package*/ boolean hasAudioFocus(String packageName) {
         synchronized (mAudioFocusLock) {
+            for (FocusRequester fr : mSeparateSoundStack) {
+                if (fr.hasSamePackage(packageName)) {
+                    return true;
+                }
+            }
             Iterator<FocusRequester> stackIterator = mFocusStack.iterator();
             while (stackIterator.hasNext()) {
                 if (stackIterator.next().hasSamePackage(packageName)) {
@@ -292,7 +303,8 @@ public class MediaFocusControl implements PlayerFocusEnforcer {
 
     /*package*/ boolean hasAudioFocusUsers() {
         synchronized (mAudioFocusLock) {
-            return !mFocusStack.empty() || (mMultiAudioFocusEnabled
+            return !mFocusStack.empty() || !mSeparateSoundStack.empty()
+                    || (mMultiAudioFocusEnabled
                     && !mMultiAudioFocusList.isEmpty());
         }
     }
@@ -489,6 +501,10 @@ public class MediaFocusControl implements PlayerFocusEnforcer {
             }
         }
 
+        if (!canPlayWithSeparateSound(fr)) {
+            propagateSeparateSoundLoss(focusGain, fr, forceDuck);
+        }
+
         for (String clientToRemove : clientsToRemove) {
             removeFocusStackEntry(clientToRemove, false /*signal*/,
                     true /*notifyFocusFollowers*/);
@@ -496,6 +512,149 @@ public class MediaFocusControl implements PlayerFocusEnforcer {
     }
 
     private final Stack<FocusRequester> mFocusStack = new Stack<FocusRequester>();
+
+    //=================================================================
+    // Separate app sound: apps kept on the speaker have their own focus stack, so that they and
+    // the media or game playing to Bluetooth do not take focus from each other. Anything else,
+    // such as a call or an alarm, still interrupts both.
+    @GuardedBy("mAudioFocusLock")
+    private int[] mSeparateSoundUids = new int[0];
+    @GuardedBy("mAudioFocusLock")
+    private final Stack<FocusRequester> mSeparateSoundStack = new Stack<FocusRequester>();
+
+    /**
+     * Sets the UIDs that hold audio focus independently from other media apps.
+     * @param uids the UIDs, empty to have all apps share audio focus
+     */
+    void setSeparateSoundUids(@NonNull int[] uids) {
+        synchronized (mAudioFocusLock) {
+            mSeparateSoundUids = uids.clone();
+
+            // apps that no longer qualify take the focus back like a new request would
+            final List<FocusRequester> leaving = new ArrayList<>();
+            for (FocusRequester fr : mSeparateSoundStack) {
+                if (!isSeparateSoundUid(fr.getClientUid())) {
+                    leaving.add(fr);
+                }
+            }
+            mSeparateSoundStack.removeAll(leaving);
+            for (FocusRequester fr : leaving) {
+                if (fr.toAudioFocusInfo().isLossReceivedTransient()) {
+                    insertBelowInterruptingFocusOwners(fr);
+                } else if (canReassignAudioFocus()) {
+                    propagateFocusLossFromGain_syncAf(fr.getGainRequest(), fr,
+                            false /*forceDuck*/);
+                    mFocusStack.push(fr);
+                } else {
+                    mFocusStack.insertElementAt(fr, 0);
+                }
+            }
+            restoreTopOfAudioFocusStack();
+
+            final boolean topIsEntering = !mFocusStack.empty()
+                    && usesSeparateSoundFocus(mFocusStack.peek());
+            final List<FocusRequester> entering = new ArrayList<>();
+            for (FocusRequester fr : mFocusStack) {
+                if (usesSeparateSoundFocus(fr)) {
+                    entering.add(fr);
+                }
+            }
+            mFocusStack.removeAll(entering);
+            mSeparateSoundStack.addAll(entering);
+            if (topIsEntering) {
+                notifyTopOfAudioFocusStack();
+            }
+            restoreSeparateSoundFocus();
+        }
+    }
+
+    @GuardedBy("mAudioFocusLock")
+    private void insertBelowInterruptingFocusOwners(FocusRequester fr) {
+        int index = mSeparateSoundStack.empty() ? mFocusStack.size() : 0;
+        for (int i = 0; i < mFocusStack.size(); i++) {
+            if (!canPlayWithSeparateSound(mFocusStack.elementAt(i))) {
+                index = i;
+                break;
+            }
+        }
+        final List<String> clientsToRemove = new ArrayList<>();
+        for (int i = 0; i < index; i++) {
+            final FocusRequester focusLoser = mFocusStack.elementAt(i);
+            if (focusLoser.handleFocusLossFromGain(fr.getGainRequest(), fr,
+                    false /*forceDuck*/)) {
+                clientsToRemove.add(focusLoser.getClientId());
+            }
+        }
+        mFocusStack.insertElementAt(fr, index);
+        for (String clientToRemove : clientsToRemove) {
+            removeFocusStackEntry(clientToRemove, false /*signal*/,
+                    true /*notifyFocusFollowers*/);
+        }
+    }
+
+    @GuardedBy("mAudioFocusLock")
+    private void restoreTopOfAudioFocusStack() {
+        if (!mFocusStack.empty()
+                && mFocusStack.peek().toAudioFocusInfo().isLossReceivedTransient()) {
+            notifyTopOfAudioFocusStack();
+        }
+    }
+
+    @GuardedBy("mAudioFocusLock")
+    private boolean usesSeparateSoundFocus(FocusRequester fr) {
+        return isSeparateSoundUid(fr.getClientUid()) && canPlayWithSeparateSound(fr);
+    }
+
+    @GuardedBy("mAudioFocusLock")
+    private boolean isSeparateSoundUid(int uid) {
+        for (int separateUid : mSeparateSoundUids) {
+            if (separateUid == uid) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean canPlayWithSeparateSound(FocusRequester fr) {
+        switch (fr.getAudioAttributes().getUsage()) {
+            case AudioAttributes.USAGE_UNKNOWN:
+            case AudioAttributes.USAGE_MEDIA:
+            case AudioAttributes.USAGE_GAME:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    @GuardedBy("mAudioFocusLock")
+    private void propagateSeparateSoundLoss(int focusGain, FocusRequester winner,
+            boolean forceDuck) {
+        final Iterator<FocusRequester> iterator = mSeparateSoundStack.iterator();
+        while (iterator.hasNext()) {
+            final FocusRequester fr = iterator.next();
+            if (fr.handleFocusLossFromGain(focusGain, winner, forceDuck)) {
+                iterator.remove();
+                fr.maybeRelease();
+            }
+        }
+    }
+
+    /** Gives focus back to the top separate sound app once whatever interrupted it is gone. */
+    @GuardedBy("mAudioFocusLock")
+    private void restoreSeparateSoundFocus() {
+        if (mSeparateSoundStack.empty() || !canReassignAudioFocus()) {
+            return;
+        }
+        for (FocusRequester fr : mFocusStack) {
+            if (!canPlayWithSeparateSound(fr)) {
+                return;
+            }
+        }
+        final FocusRequester top = mSeparateSoundStack.peek();
+        if (top.toAudioFocusInfo().isLossReceivedTransient()) {
+            top.handleFocusGain(AudioManager.AUDIOFOCUS_GAIN);
+        }
+    }
 
     ArrayList<FocusRequester> mMultiAudioFocusList = new ArrayList<FocusRequester>();
 
@@ -509,6 +668,12 @@ public class MediaFocusControl implements PlayerFocusEnforcer {
             Iterator<FocusRequester> stackIterator = mFocusStack.iterator();
             while(stackIterator.hasNext()) {
                 stackIterator.next().dump(pw);
+            }
+            if (!mSeparateSoundStack.empty()) {
+                pw.println("\nSeparate app sound focus stack entries (last is top of stack):");
+                for (FocusRequester fr : mSeparateSoundStack) {
+                    fr.dump(pw);
+                }
             }
             pw.println("\n");
             if (mFocusPolicy == null) {
@@ -575,6 +740,20 @@ public class MediaFocusControl implements PlayerFocusEnforcer {
             notifyExtPolicyFocusLoss_syncAf(abandonSource, false);
         }
 
+        if (!mSeparateSoundStack.empty()) {
+            final Iterator<FocusRequester> separateIterator = mSeparateSoundStack.iterator();
+            while (separateIterator.hasNext()) {
+                final FocusRequester fr = separateIterator.next();
+                if (fr.hasSameClient(clientToRemove)) {
+                    separateIterator.remove();
+                    fr.maybeRelease();
+                }
+            }
+            if (signal) {
+                restoreSeparateSoundFocus();
+            }
+        }
+
         if (mMultiAudioFocusEnabled && !mMultiAudioFocusList.isEmpty()) {
             Iterator<FocusRequester> listIterator = mMultiAudioFocusList.iterator();
             while (listIterator.hasNext()) {
@@ -620,6 +799,16 @@ public class MediaFocusControl implements PlayerFocusEnforcer {
             //  notify the new top of the stack it gained focus.
             notifyTopOfAudioFocusStack();
         }
+
+        final Iterator<FocusRequester> separateIterator = mSeparateSoundStack.iterator();
+        while (separateIterator.hasNext()) {
+            final FocusRequester fr = separateIterator.next();
+            if (fr.hasSameBinder(cb)) {
+                separateIterator.remove();
+                fr.release();
+            }
+        }
+        restoreSeparateSoundFocus();
     }
 
     /**
@@ -1234,7 +1423,7 @@ public class MediaFocusControl implements PlayerFocusEnforcer {
                         + " is exempt");
             }
 
-            if (mFocusStack.size() > MAX_STACK_SIZE) {
+            if (mFocusStack.size() + mSeparateSoundStack.size() > MAX_STACK_SIZE) {
                 Log.e(TAG, "Max AudioFocus stack size reached, failing requestAudioFocus()");
                 return AudioManager.AUDIOFOCUS_REQUEST_FAILED;
             }
@@ -1354,6 +1543,12 @@ public class MediaFocusControl implements PlayerFocusEnforcer {
                     notifyExtPolicyFocusGrant_syncAf(nfr.toAudioFocusInfo(), requestResult);
                 }
                 return requestResult;
+            } else if (usesSeparateSoundFocus(nfr)) {
+                // only competes with the other apps kept on the speaker
+                propagateSeparateSoundLoss(focusChangeHint, nfr, forceDuck);
+                mSeparateSoundStack.push(nfr);
+                nfr.handleFocusGainFromRequest(AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+                restoreTopOfAudioFocusStack();
             } else {
                 // propagate the focus change through the stack
                 propagateFocusLossFromGain_syncAf(focusChangeHint, nfr, forceDuck);
@@ -1361,6 +1556,7 @@ public class MediaFocusControl implements PlayerFocusEnforcer {
                 // push focus requester at the top of the audio focus stack
                 mFocusStack.push(nfr);
                 nfr.handleFocusGainFromRequest(AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+                restoreSeparateSoundFocus();
             }
             notifyExtPolicyFocusGrant_syncAf(nfr.toAudioFocusInfo(),
                     AudioManager.AUDIOFOCUS_REQUEST_GRANTED);

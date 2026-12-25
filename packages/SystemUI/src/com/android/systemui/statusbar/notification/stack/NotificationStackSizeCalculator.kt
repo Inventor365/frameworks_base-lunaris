@@ -579,7 +579,10 @@ constructor(
         if (currentIndex == 0) {
             return 0f
         }
-        return stack.calculateGapHeight(previous, current, currentIndex) + dividerHeight
+        val elementSpacing =
+            if (stack.isSeparateNotificationShadeActive) stack.paddingBetweenElements.toFloat()
+            else dividerHeight
+        return stack.calculateGapHeight(previous, current, currentIndex) + elementSpacing
     }
 
     private fun NotificationStackScrollLayout.showableChildren() =

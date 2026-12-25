@@ -37,6 +37,7 @@ import static android.view.WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW;
 import static android.view.WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON;
 import static android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
 import static android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+import static android.view.WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS;
 import static android.view.WindowManager.LayoutParams.INVALID_WINDOW_TYPE;
 import static android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
 import static android.view.WindowManager.LayoutParams.PRIVATE_FLAG_CONSUME_IME_INSETS;
@@ -101,6 +102,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Message;
+import android.os.PowerManagerInternal;
 import android.os.RemoteException;
 import android.os.SystemClock;
 import android.os.SystemProperties;
@@ -427,6 +429,7 @@ public class DisplayPolicy {
 
     private volatile boolean mGamingGestureLocked;
     private volatile boolean mGamingModeActive;
+    private long mFlingBoostEndTime;
     private final ContentObserver mGamingSettingsObserver;
 
     private class PolicyHandler extends Handler {
@@ -596,6 +599,9 @@ public class DisplayPolicy {
                     if (!mGamingModeActive && mService.mPowerManagerInternal != null) {
                         mService.mPowerManagerInternal.setPowerBoost(
                                 Boost.INTERACTION, duration);
+                        mService.mPowerManagerInternal.setNamedPowerBoost(
+                                PowerManagerInternal.NAMED_BOOST_FLING, duration);
+                        mFlingBoostEndTime = SystemClock.uptimeMillis() + duration;
                     }
                 }
 
@@ -619,6 +625,11 @@ public class DisplayPolicy {
 
                 @Override
                 public void onDown() {
+                    if (SystemClock.uptimeMillis() < mFlingBoostEndTime) {
+                        mFlingBoostEndTime = 0;
+                        mService.mPowerManagerInternal.cancelNamedPowerBoost(
+                                PowerManagerInternal.NAMED_BOOST_FLING);
+                    }
                     final WindowOrientationListener listener = getOrientationListener();
                     if (listener != null) {
                         listener.onTouchStart();
@@ -1139,6 +1150,12 @@ public class DisplayPolicy {
                     }
                 }
                 break;
+        }
+        if (attrs.isFullscreen() && win.mActivityRecord != null
+                && win.mActivityRecord.shouldForceCutoutFullscreen()) {
+            attrs.layoutInDisplayCutoutMode = LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            attrs.flags &= ~FLAG_TRANSLUCENT_STATUS;
+            attrs.flags |= FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
         }
         if ((attrs.insetsFlags.appearance & APPEARANCE_FORCE_LIGHT_NAVIGATION_BARS) != 0) {
             attrs.insetsFlags.appearance |= APPEARANCE_LIGHT_NAVIGATION_BARS;

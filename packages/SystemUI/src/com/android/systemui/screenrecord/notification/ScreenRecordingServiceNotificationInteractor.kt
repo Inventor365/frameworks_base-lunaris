@@ -25,6 +25,7 @@ import android.content.Intent
 import android.graphics.drawable.Icon
 import android.media.projection.StopReason
 import android.os.Bundle
+import android.text.format.DateUtils
 import androidx.media3.common.MimeTypes
 import com.android.systemui.res.R
 import com.android.systemui.screencapture.record.domain.interactor.ScreenCaptureRecordFeaturesInteractor
@@ -76,14 +77,39 @@ class ScreenRecordingServiceNotificationInteractor(
         notificationManager.notify(notificationId, builder.build())
     }
 
-    override fun notifyRecording(notificationId: Int, audioSource: ScreenRecordingAudioSource) {
+    override fun notifyRecording(
+        notificationId: Int,
+        audioSource: ScreenRecordingAudioSource,
+        recordedDurationMs: Long,
+        isPaused: Boolean,
+    ) {
         val notificationTitle: String =
-            if (audioSource == ScreenRecordingAudioSource.NONE) {
-                strings.ongoingRecording
-            } else {
-                strings.ongoingRecordingWithAudio
+            when {
+                isPaused -> strings.pausedRecording
+                audioSource == ScreenRecordingAudioSource.NONE -> strings.ongoingRecording
+                else -> strings.ongoingRecordingWithAudio
             }
 
+        val pauseAction: Notification.Action =
+            Notification.Action.Builder(
+                    Icon.createWithResource(
+                        context,
+                        if (isPaused) R.drawable.ic_screenrecord_resume
+                        else R.drawable.ic_screenrecord_pause,
+                    ),
+                    if (isPaused) strings.resumeLabel else strings.pauseLabel,
+                    PendingIntent.getService(
+                        context,
+                        REQUEST_CODE,
+                        Intent(context, serviceClass)
+                            .setAction(
+                                if (isPaused) ScreenRecordingService.ACTION_RESUME
+                                else ScreenRecordingService.ACTION_PAUSE
+                            ),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    ),
+                )
+                .build()
         val stopAction: Notification.Action =
             Notification.Action.Builder(
                     Icon.createWithResource(context, R.drawable.ic_screenrecord),
@@ -105,11 +131,18 @@ class ScreenRecordingServiceNotificationInteractor(
             Notification.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_screenrecord)
                 .setContentTitle(notificationTitle)
-                .setUsesChronometer(true)
+                .setContentText(
+                    if (isPaused) DateUtils.formatElapsedTime(recordedDurationMs / 1000) else null
+                )
+                .setWhen(System.currentTimeMillis() - recordedDurationMs)
+                .setShowWhen(!isPaused)
+                .setUsesChronometer(!isPaused)
+                .setOnlyAlertOnce(true)
                 .setColorized(true)
                 .setColor(context.getColor(R.color.GM2_red_700))
                 .setOngoing(true)
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+                .addAction(pauseAction)
                 .addAction(stopAction)
                 .addExtras(
                     Bundle().apply {

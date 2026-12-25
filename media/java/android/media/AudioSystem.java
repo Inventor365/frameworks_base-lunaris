@@ -2289,6 +2289,13 @@ public class AudioSystem
 
     /**
      * @hide
+     * Keeps the media playback of these UIDs on the built-in speaker while a Bluetooth media
+     * output is connected. An empty array turns this off.
+     */
+    public static native int setSpeakerPinnedUids(int[] uids);
+
+    /**
+     * @hide
      * Communicate UIDs of active accessibility services to audio policy service.
      */
     public static native int setA11yServicesUids(int[] uids);

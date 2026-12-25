@@ -27,4 +27,6 @@ interface IOptimizationEngine {
     long startPerAppDexopt(in String[] packages, String filter);
     Bundle getPerAppDexoptSnapshot(int offset);
     void cancelPerAppDexopt();
+    Bundle getDiagnostics(String section);
+    void setProcessTracking(boolean enabled);
 }

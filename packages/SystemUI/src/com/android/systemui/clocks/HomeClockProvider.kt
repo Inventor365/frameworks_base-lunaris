@@ -48,8 +48,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.view.animation.Interpolator
 import android.view.animation.LinearInterpolator
-import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.window.InputTransferToken
 import android.window.SurfaceSyncGroup
@@ -69,12 +69,17 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 class HomeClockProvider : ContentProvider() {
     private val settingsObserver = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean) {
             resetUnlock()
             sessions.toList().filterNot { isEnabled(it.context, it.uid) }.forEach { it.close() }
+            pruneOverlays()
         }
     }
 
@@ -91,9 +96,11 @@ class HomeClockProvider : ContentProvider() {
                     if (intent.action == Intent.ACTION_USER_SWITCHED) {
                         viewports.clear()
                         unlockEligible.clear()
+                        destroyOverlays()
                     }
                     sessions.toList().filterNot { isEnabled(it.context, it.uid) }
                         .forEach { it.close() }
+                    pruneOverlays()
                 }
             }
         }
@@ -241,6 +248,7 @@ class HomeClockProvider : ContentProvider() {
             created.surfacePackage = host.surfacePackage
             created.setContentVisible(request.getBoolean("visible", true))
             created.setUnlockTiming(request)
+            warmOverlay(userContext, display, viewport)
             Bundle().apply {
                 putParcelable("surface_package", created.surfacePackage)
                 putBinder("renderer", created.renderer)
@@ -414,10 +422,11 @@ class HomeClockProvider : ContentProvider() {
         var started = false
         var manual = false
         var keyguardGone = false
+        var homeUnderneath = true
         var timing: UnlockTiming? = null
     }
 
-    private class ClockTransition(val source: ClockSnapshot, val picture: HomeClockPicture) {
+    private class ClockTransition(val source: ClockSnapshot, val picture: HomeClockPicture?) {
         val from = RectF(source.bounds)
         val bounds = RectF(from)
         val pictureBounds = RectF(from)
@@ -449,9 +458,9 @@ class HomeClockProvider : ContentProvider() {
         private var overlayMorphs = false
         private var morphsLayouts = false
         private var dynamicSourceIsTaller = true
-        private var bridgePicture = picture
+        private var bridgePicture: HomeClockPicture? = picture
         private var bridgeIsHome = false
-        private val pictures = mutableListOf(picture)
+        private val pictures = mutableListOf<HomeClockPicture>().apply { picture?.let(::add) }
         private val sourceTransform = ClockTransform(source, staticParent = false)
         private var sourceHidden = false
         private var closed = false
@@ -484,7 +493,7 @@ class HomeClockProvider : ContentProvider() {
         }
 
         fun canHandoffToHome(amount: Float): Boolean =
-            amount >= APPEARANCE_HANDOFF && (!dynamicTransition || dynamicPictureAlpha <= 0f)
+            amount >= SURFACE_HANDOFF && (!dynamicTransition || dynamicPictureAlpha <= 0f)
 
         fun updateSource(request: UnlockTransition) {
             if (closed || transition !== request) return
@@ -524,7 +533,6 @@ class HomeClockProvider : ContentProvider() {
         }
 
         fun updateBounds(amount: Float) {
-            if (pendingHome != null) return
             val to = destination ?: return
             progress = motion.getInterpolation(amount)
             val returningToOrigin = progress < anchorProgress
@@ -539,7 +547,8 @@ class HomeClockProvider : ContentProvider() {
                     if (returningToOrigin) layoutAnchor else target, fraction)
             }
             if (dynamicTransition) {
-                val dynamicProgress = dynamicMotion.getInterpolation(amount)
+                val dynamicProgress = dynamicMotion.getInterpolation(
+                    (amount / DYNAMIC_MOTION_WINDOW).coerceIn(0f, 1f))
                 val faceFraction = when {
                     dynamicProgress <= 0f -> 0f
                     dynamicProgress >= 1f -> 1f
@@ -614,16 +623,26 @@ class HomeClockProvider : ContentProvider() {
             }
             val alpha = if (overlayMorphs) source.alpha + (1f - source.alpha) * progress else appearance
             if (target != null && target.apply(targetRect, alpha, overlayMorphs)) {
-                layer.pictureAlpha = if (dynamicTransition) dynamicPictureAlpha else 1f - appearance
+                layer.pictureAlpha = when {
+                    bridgePicture == null -> 0f
+                    dynamicTransition -> dynamicPictureAlpha
+                    else -> 1f - appearance
+                }
                 layer.clockPadding = if (target.contentBounds.isEmpty) 0f else layer.clock.transitionPadding * maxOf(
                     targetRect.width() / target.contentBounds.width(),
                     targetRect.height() / target.contentBounds.height(),
                 )
             } else {
                 layer.clock.alpha = 0f
-                layer.pictureAlpha = if (dynamicTransition) dynamicPictureAlpha else 1f
+                layer.pictureAlpha = when {
+                    bridgePicture == null -> 0f
+                    dynamicTransition -> dynamicPictureAlpha
+                    else -> 1f
+                }
             }
-            if (changedBounds || previousAlpha != layer.pictureAlpha) layer.invalidate()
+            if (bridgePicture != null && (changedBounds || previousAlpha != layer.pictureAlpha)) {
+                layer.invalidate()
+            }
         }
 
         fun showOverlay(request: UnlockTransition, displayId: Int): Boolean {
@@ -635,13 +654,17 @@ class HomeClockProvider : ContentProvider() {
                 request.uid, displayId, size.x, size.y, 0, 0,
             )
             return try {
-                val layer = HomeClockTransitionOverlay(
-                    request.context, display, bridgePicture, bounds, viewport,
-                    sourceBounds = {
+                val layer = obtainOverlay(request.context, display, viewport)
+                overlay = layer
+                layer.activate(
+                    nextPicture = bridgePicture,
+                    initialBounds = bounds,
+                    nextViewport = viewport,
+                    sourceBoundsProvider = {
                         if (!originCaptured && !request.started) source.view.get()?.clockBounds()
                         else RectF(bounds)
                     },
-                    onPrepare = { view, start, committed ->
+                    prepareCallback = { view, start, committed ->
                         if (transition !== request || overlay !== view) false else {
                             if (!originCaptured) {
                                 originCaptured = true
@@ -663,11 +686,11 @@ class HomeClockProvider : ContentProvider() {
                             synchronizeSource(view, committed)
                         }
                     },
-                    onFrame = {
+                    frameCallback = {
                         updateOverlay(request)
                         if (!request.started) syncUnlock(request)
                     },
-                    onReady = { view, _ ->
+                    readyCallback = { view, _ ->
                         if (transition === request && overlay === view) {
                             hideSource()
                             if (request.manual && request.clocks.values.all {
@@ -678,8 +701,6 @@ class HomeClockProvider : ContentProvider() {
                         }
                     },
                 )
-                overlay = layer
-                layer.show()
                 true
             } catch (e: Exception) {
                 closeOverlay()
@@ -733,7 +754,7 @@ class HomeClockProvider : ContentProvider() {
 
         fun closeOverlay() {
             overlay?.clock?.resetHomeClockTransition()
-            overlay?.close()
+            overlay?.deactivate()
             overlay = null
             overlayTarget?.restore()
             overlayTarget = null
@@ -763,8 +784,8 @@ class HomeClockProvider : ContentProvider() {
                 if (!released) {
                     released = true
                     main.removeCallbacks(release)
-                    layer?.close()
                     target?.restore()
+                    layer?.deactivate()
                     pictures.forEach { it.bitmap.recycle() }
                     pictures.clear()
                 }
@@ -817,6 +838,9 @@ class HomeClockProvider : ContentProvider() {
             syncTransition()
         }
 
+        fun canMorphWith(source: ClockStyle.HomeClockMorph): Boolean =
+            !closed && clock.canMorphHomeClockWith(source)
+
         fun markAttached(): Boolean {
             if (closed) return false
             if (!isEnabled(context, uid)) {
@@ -831,13 +855,14 @@ class HomeClockProvider : ContentProvider() {
 
         fun setUnlockTiming(bundle: Bundle) {
             val current = transition?.takeIf { it.uid == uid } ?: return
-            val duration = bundle.getLong("duration")
+            val unlocked = bundle.getBoolean("unlocked")
+            val rawDuration = bundle.getLong("duration")
             val startTime = bundle.getLong("start_time")
             val now = SystemClock.uptimeMillis()
-            if (duration !in 1L..50000L || startTime < current.preparedTime - 32 ||
+            if (rawDuration !in 1L..50000L || startTime < current.preparedTime - 32 ||
                 startTime > now + 20000) return
             setTiming(current, UnlockTiming(
-                bundle.getBoolean("unlocked"), startTime, startTime + duration, true,
+                unlocked, startTime, startTime + rawDuration, true,
             ))
         }
 
@@ -909,7 +934,7 @@ class HomeClockProvider : ContentProvider() {
                 current.timing?.unlocked != false &&
                 movement.canHandoffToHome(current.amount) && movement.home == null &&
                 movement.pendingHome == null && movement.overlay?.ready == true &&
-                target != null && isHomeUnderneath(context)) {
+                target != null && current.homeUnderneath) {
                 handoff(current, movement)
             }
         }
@@ -1025,18 +1050,28 @@ class HomeClockProvider : ContentProvider() {
         private const val TAG = "HomeClockProvider"
         private const val LAUNCHER_PACKAGE = "com.android.launcher3"
         private const val APPEARANCE_HANDOFF = 0.3f
+        private const val SURFACE_HANDOFF = 0.8f
+        private const val DYNAMIC_MOTION_WINDOW = 0.722f
         private const val DYNAMIC_FACE_WINDOW = 0.4f
         private const val DYNAMIC_SCALE_MIN = 0.92f
         private const val DYNAMIC_DRIFT_FACTOR = 0.15f
-        private const val UNLOCK_DURATION = 633L
+        private const val UNLOCK_DURATION = 450L
+        private const val LAUNCHER_PLAY_TIMEOUT_MS = 400L
+        private const val LAUNCHER_TIMING_TIMEOUT_MS = 150L
         private const val CROP_MARGIN_DP = 16f
         private const val UNLOCK_BOOST_DURATION_MS = 800
         private const val GLASS_UNLOCK_BOOST_DURATION_MS = 1000
+        private const val MAX_UNLOCK_BOOST_DURATION_MS = 2000
         private val main = Handler(Looper.getMainLooper())
         private val sessions = mutableSetOf<Session>()
+        private val overlays = mutableMapOf<Int, HomeClockTransitionOverlay>()
         private val viewports = mutableMapOf<Int, HomeClockViewport>()
         private val unlockEligible = mutableMapOf<Int, Boolean>()
-        private val motion = PathInterpolator(0.2f, 0f, 0f, 1f)
+        private val motion: Interpolator = ColorOsSpringInterpolator(
+            response = 0.34f,
+            damping = 0.92f,
+            durationSec = UNLOCK_DURATION / 1000f,
+        )
         private val dynamicMotion = Interpolators.FAST_OUT_SLOW_IN
         private var providerContext: Context? = null
         private var keyguardStateController: KeyguardStateController? = null
@@ -1046,12 +1081,91 @@ class HomeClockProvider : ContentProvider() {
         private var animator: ValueAnimator? = null
         private var observingTasks = false
         private val timeout = Runnable { resetUnlock() }
+        private val playWithoutLauncher = Runnable {
+            transition?.takeIf { it.timing?.unlocked != true }?.let {
+                val now = SystemClock.uptimeMillis()
+                val duration = UNLOCK_DURATION * (1f - it.amount) * ValueAnimator.getDurationScale()
+                setTiming(it, UnlockTiming(
+                    true, now, now + duration.toLong().coerceAtLeast(1), false,
+                ))
+            }
+        }
         private val taskCallback: TaskStackChangeListener = object : TaskStackChangeListener {
             override fun onTaskStackChanged(): Unit = onMain {
                 transition?.let {
-                    if (!isHomeUnderneath(it.context)) resetUnlock()
+                    if (!isHomeUnderneath(it.context)) {
+                        it.homeUnderneath = false
+                        resetUnlock()
+                    }
                 }
             }
+        }
+
+        private class ColorOsSpringInterpolator(
+            response: Float,
+            damping: Float,
+            private val durationSec: Float,
+        ) : Interpolator {
+            private val omega = 2.0 * Math.PI / response
+            private val decay = damping * omega
+            private val freq = omega * sqrt(maxOf(0.0, 1.0 - damping * damping))
+            private val endValue = raw(durationSec.toDouble()).takeIf { it > 0.001 } ?: 1.0
+
+            private fun raw(seconds: Double): Double {
+                if (seconds <= 0.0) return 0.0
+                val displacement = if (freq == 0.0) {
+                    (1.0 + omega * seconds) * exp(-omega * seconds)
+                } else {
+                    exp(-decay * seconds) * (cos(freq * seconds) + decay / freq * sin(freq * seconds))
+                }
+                return 1.0 - displacement
+            }
+
+            override fun getInterpolation(input: Float): Float {
+                if (input <= 0f) return 0f
+                if (input >= 1f) return 1f
+                return (raw(input.toDouble() * durationSec) / endValue).toFloat().coerceIn(0f, 1f)
+            }
+        }
+
+        private fun obtainOverlay(
+            context: Context,
+            display: Display,
+            viewport: HomeClockViewport,
+        ): HomeClockTransitionOverlay {
+            val displayId = display.displayId
+            val existing = overlays[displayId]
+            if (existing != null && !existing.destroyed && existing.uid == viewport.uid) {
+                return existing
+            }
+            existing?.destroy()
+            return HomeClockTransitionOverlay(context, display, viewport).also {
+                overlays[displayId] = it
+            }
+        }
+
+        private fun warmOverlay(context: Context, display: Display, viewport: HomeClockViewport) {
+            runCatching {
+                obtainOverlay(context, display, viewport).updateViewport(viewport)
+            }.onFailure { Log.w(TAG, "Cannot pre-warm home clock overlay", it) }
+        }
+
+        private fun pruneOverlays() {
+            val iterator = overlays.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                val overlay = entry.value
+                val activeContext = providerContext
+                if (overlay.destroyed || (activeContext != null && !isEnabled(activeContext, overlay.uid))) {
+                    overlay.destroy()
+                    iterator.remove()
+                }
+            }
+        }
+
+        private fun destroyOverlays() {
+            overlays.values.forEach { it.destroy() }
+            overlays.clear()
         }
         private val keyguardCallback: KeyguardStateController.Callback = object : KeyguardStateController.Callback {
             override fun onKeyguardGoingAwayChanged() {
@@ -1146,6 +1260,7 @@ class HomeClockProvider : ContentProvider() {
         private fun resetUnlock() {
             stopAnimator()
             main.removeCallbacks(timeout)
+            main.removeCallbacks(playWithoutLauncher)
             val current = transition
             transition = null
             if (observingTasks) {
@@ -1181,7 +1296,8 @@ class HomeClockProvider : ContentProvider() {
             val progress = if (amount <= APPEARANCE_HANDOFF) {
                 1f - amount / APPEARANCE_HANDOFF
             } else {
-                (amount - APPEARANCE_HANDOFF) / (1f - APPEARANCE_HANDOFF)
+                ((amount - APPEARANCE_HANDOFF) / (SURFACE_HANDOFF - APPEARANCE_HANDOFF))
+                    .coerceAtMost(1f)
             }
             return progress * progress * (3f - 2f * progress)
         }
@@ -1205,16 +1321,21 @@ class HomeClockProvider : ContentProvider() {
         private fun setTiming(request: UnlockTransition, timing: UnlockTiming) {
             if (transition !== request) return
             val previous = request.timing
-            if (previous?.unlocked == timing.unlocked && !timing.fromLauncher) return
+            if (previous != null && previous.unlocked == timing.unlocked &&
+                (!timing.fromLauncher || previous.fromLauncher && request.started)) return
             val now = SystemClock.uptimeMillis()
-            val startTime = if (timing.unlocked) {
-                previous?.takeIf { it.unlocked }?.startTime ?: minOf(timing.startTime, now)
-            } else timing.startTime
-            val schedule = timing.copy(startTime = startTime)
+            val schedule = if (timing.unlocked && previous?.unlocked == true && request.started) {
+                timing.copy(startTime = minOf(timing.startTime, now))
+            } else timing
             if (previous == schedule) return
             request.timing = schedule
             request.manual = false
             stopAnimator()
+            if (schedule.fromLauncher && schedule.unlocked) {
+                InteractionBoost.request((schedule.endTime - now).toInt()
+                    .coerceIn(UNLOCK_BOOST_DURATION_MS, MAX_UNLOCK_BOOST_DURATION_MS))
+            }
+            main.removeCallbacks(playWithoutLauncher)
             main.removeCallbacks(timeout)
             main.postDelayed(timeout, (schedule.endTime - now)
                 .coerceAtLeast(0) + 2000)
@@ -1231,16 +1352,17 @@ class HomeClockProvider : ContentProvider() {
                 return
             }
             if (!ValueAnimator.areAnimatorsEnabled() ||
-                !request.started && !isHomeUnderneath(request.context)) {
+                !request.started && !request.homeUnderneath) {
                 resetUnlock()
                 return
             }
             val scale = ValueAnimator.getDurationScale().coerceAtLeast(0.01f)
             val now = SystemClock.uptimeMillis()
-            val initial = !request.started
-            val delay = if (timing.unlocked) 0L else (timing.startTime - now).coerceAtLeast(0)
-            val startTime = if (initial) timing.startTime else maxOf(now, timing.startTime)
-            val remaining = (timing.endTime - startTime).coerceAtLeast(80)
+            val startTime = maxOf(now, timing.startTime)
+            val delay = startTime - now
+            val shortest = ((timing.endTime - timing.startTime) * abs(to - request.amount) / 2)
+                .toLong().coerceAtLeast(80)
+            val remaining = (timing.endTime - startTime).coerceAtLeast(shortest)
             val animation = ValueAnimator.ofFloat(request.amount, to)
             animator = animation
             animation.duration = (remaining / scale).toLong().coerceAtLeast(1)
@@ -1270,10 +1392,6 @@ class HomeClockProvider : ContentProvider() {
                 }
             })
             animation.start()
-            if (initial && delay == 0L && now > timing.startTime) {
-                animation.currentPlayTime = ((now - timing.startTime) / scale).toLong()
-                    .coerceAtMost(animation.duration)
-            }
         }
 
         fun prepareForUnlock(): Unit = onMain {
@@ -1297,7 +1415,13 @@ class HomeClockProvider : ContentProvider() {
                 val displayId = clock.display?.displayId ?: return@mapNotNull null
                 if (mainPageOnly && unlockEligible[displayId] == false) return@mapNotNull null
                 val source = ClockSnapshot.capture(clock) ?: return@mapNotNull null
-                val picture = source.capturePicture() ?: return@mapNotNull null
+                val canMorph = source.layoutBounds != null && source.morph != null && (
+                    sessions.any { it.displayId == displayId && it.canMorphWith(source.morph) } ||
+                        overlays[displayId]?.takeIf { !it.destroyed && it.uid == uid }
+                            ?.clock?.canMorphHomeClockWith(source.morph) == true
+                    )
+                val picture = if (canMorph) null else source.capturePicture()
+                if (!canMorph && picture == null) return@mapNotNull null
                 displayId to ClockTransition(source, picture)
             }.toMap().toMutableMap()
             if (pictures.isEmpty()) return@onMain
@@ -1318,23 +1442,34 @@ class HomeClockProvider : ContentProvider() {
             }
         }
 
-        fun startUnlockAnimation(): Unit = playUnlockAnimation(true, UNLOCK_DURATION, 0)
+        fun startUnlockAnimation(): Unit = onMain {
+            prepareForUnlock()
+            val request = transition ?: return@onMain
+            if (request.timing == null && !request.manual && !main.hasCallbacks(playWithoutLauncher)) {
+                main.postDelayed(playWithoutLauncher, LAUNCHER_PLAY_TIMEOUT_MS)
+            }
+        }
 
         fun playUnlockAnimation(unlocked: Boolean, duration: Long, startDelay: Long): Unit = onMain {
             if (!ValueAnimator.areAnimatorsEnabled() || duration <= 0) {
                 resetUnlock()
                 return@onMain
             }
-            val now = SystemClock.uptimeMillis()
             if (transition == null) prepareForUnlock()
             val request = transition ?: return@onMain
+            if (unlocked) {
+                if (request.timing?.unlocked != true) {
+                    main.removeCallbacks(playWithoutLauncher)
+                    main.postDelayed(playWithoutLauncher, LAUNCHER_TIMING_TIMEOUT_MS)
+                }
+                return@onMain
+            }
             val scale = ValueAnimator.getDurationScale()
-            val to = if (unlocked) 1f else 0f
-            val startTime = if (unlocked) now else
-                now + (startDelay.coerceIn(0, 2000) * scale).toLong()
-            val remaining = (duration.coerceAtMost(5000) * abs(to - request.amount) * scale)
+            val startTime = SystemClock.uptimeMillis() +
+                (startDelay.coerceIn(0, 2000) * scale).toLong()
+            val remaining = (duration.coerceAtMost(5000) * request.amount * scale)
                 .toLong().coerceAtLeast(1)
-            setTiming(request, UnlockTiming(unlocked, startTime, startTime + remaining, false))
+            setTiming(request, UnlockTiming(false, startTime, startTime + remaining, false))
         }
 
         fun setUnlockAmount(amount: Float, forceIfAnimating: Boolean): Unit = onMain {
@@ -1347,6 +1482,7 @@ class HomeClockProvider : ContentProvider() {
             if (amount >= 1f && request.timing?.unlocked == true) return@onMain
             if (animator != null && !forceIfAnimating) return@onMain
             if (amount >= 1f && !request.manual) return@onMain
+            main.removeCallbacks(playWithoutLauncher)
             stopAnimator()
             request.timing = null
             request.manual = true
@@ -1363,9 +1499,8 @@ class HomeClockProvider : ContentProvider() {
             } else {
                 val request = transition ?: return@onMain
                 request.keyguardGone = true
-                if (request.timing == null && !request.manual) {
-                    playUnlockAnimation(true, UNLOCK_DURATION, 0)
-                }
+                if (request.timing == null && !request.manual &&
+                    !main.hasCallbacks(playWithoutLauncher)) playWithoutLauncher.run()
                 syncUnlock(request)
             }
         }

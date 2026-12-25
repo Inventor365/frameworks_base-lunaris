@@ -32,6 +32,10 @@ public interface NavigationEdgeBackPlugin extends Plugin {
     String ACTION = "com.android.systemui.action.PLUGIN_NAVIGATION_EDGE_BACK_ACTION";
     int VERSION = 1;
 
+    int BACK_GESTURE_STYLE_DOTTED = 0;
+    int BACK_GESTURE_STYLE_DOTTED_BACKGROUND = 1;
+    int BACK_GESTURE_STYLE_STOCK = 2;
+
 
     /** Specifies if the UI should be rendered on the left side of the screen. */
     void setIsLeftPanel(boolean isLeftPanel);
@@ -53,6 +57,8 @@ public interface NavigationEdgeBackPlugin extends Plugin {
 
     /** Specifies if the arrow animation is shown for back gesture. */
     default void setEdgeHapticEnabled(boolean edgeHapticEnabled) {}
+
+    default void setBackGestureStyle(int style) {}
 
     /** Sets the base LayoutParams for the UI. */
     void setLayoutParams(WindowManager.LayoutParams layoutParams);

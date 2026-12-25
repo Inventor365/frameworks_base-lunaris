@@ -84,6 +84,16 @@ val Kosmos.defaultKeyguardBlueprint by
             keyguardSliceViewSection = mock(),
             udfpsAccessibilityOverlaySection = mock(),
             accessibilityActionsSection = mock(),
+            defaultIndicationAreaTopSection = mock(),
+            smartspaceExtrasSection = mock(),
+            keyguardWeatherViewSection = mock(),
+            keyguardWidgetViewSection = mock(),
+            infoWidgetsSection = mock(),
+            depthWallpaperSection = mock(),
+            musicClockSection = mock(),
+            keyguardClockStyleSection = mock(),
+            aodStyleSection = mock(),
+            axDynamicBarKeyguardChipSection = mock(),
         )
     }
 
@@ -106,6 +116,16 @@ val Kosmos.splitShadeBlueprint by
             mediaSection = mock(),
             keyguardSliceViewSection = mock(),
             accessibilityActionsSection = mock(),
+            defaultIndicationAreaTopSection = mock(),
+            smartspaceExtrasSection = mock(),
+            infoWidgetsSection = mock(),
+            depthWallpaperSection = mock(),
+            keyguardWidgetViewSection = mock(),
+            musicClockSection = mock(),
+            keyguardClockStyleSection = mock(),
+            aodStyleSection = mock(),
+            keyguardWeatherViewSection = mock(),
+            axDynamicBarKeyguardChipSection = mock(),
         )
     }
 

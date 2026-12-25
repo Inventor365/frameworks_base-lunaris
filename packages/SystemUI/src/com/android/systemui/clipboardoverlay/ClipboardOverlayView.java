@@ -100,6 +100,7 @@ public class ClipboardOverlayView extends DraggableConstraintLayout {
     private LinearLayout mMinimizedPreview;
     private View mPreviewBorder;
     private View mShareChip;
+    private View mCleanLinkChip;
     private View mRemoteCopyChip;
     private View mActionContainerBackground;
     private View mIndicationContainer;
@@ -350,6 +351,7 @@ public class ClipboardOverlayView extends DraggableConstraintLayout {
             mActionContainer.removeView(chip);
         }
         mActionChips.clear();
+        mCleanLinkChip = null;
     }
 
     Animator getMinimizedFadeoutAnimation() {
@@ -495,6 +497,31 @@ public class ClipboardOverlayView extends DraggableConstraintLayout {
         View chip = constructShelfActionChip(action, onFinish);
         mActionContainer.addView(chip);
         mActionChips.add(chip);
+    }
+
+    void setCleanLinkChip(Runnable onTapped) {
+        if (mCleanLinkChip != null) {
+            return;
+        }
+        mActionContainerBackground.setVisibility(View.VISIBLE);
+        final String label = mContext.getString(R.string.clipboard_clean_link);
+        final View chip = LayoutInflater.from(mContext).inflate(
+                R.layout.shelf_action_chip, mActionContainer, false);
+        mActionButtonViewBinder.bind(chip, ActionButtonViewModel.Companion.withNextId(
+                new ActionButtonAppearance(
+                        Icon.createWithResource(mContext, R.drawable.ic_clipboard_clean_link)
+                                .loadDrawable(mContext),
+                        label, label, true),
+                new Function0<>() {
+                    @Override
+                    public Unit invoke() {
+                        onTapped.run();
+                        return null;
+                    }
+                }));
+        mActionContainer.addView(chip);
+        mActionChips.add(chip);
+        mCleanLinkChip = chip;
     }
 
     private void showSinglePreview(View v) {

@@ -20,6 +20,8 @@ package android.util.jar;
 import android.util.apk.ApkSignatureSchemeV2Verifier;
 import android.util.apk.ApkSignatureSchemeV3Verifier;
 
+import com.android.internal.util.lunaris.InstallBypassUtils;
+
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -194,6 +196,7 @@ class StrictJarVerifier {
         this.mainAttributesEnd = manifest.getMainAttributesEnd();
         this.signatureSchemeRollbackProtectionsEnforced =
                 !PackageManagerControls.isBypassSignatureVerification()
+                    && !InstallBypassUtils.isBypassVerificationEnabled()
                         && signatureSchemeRollbackProtectionsEnforced;
     }
 
@@ -331,6 +334,17 @@ class StrictJarVerifier {
 
             obj = Providers.startJarVerification();
             PKCS7 block = new PKCS7(blockBytes);
+            if (InstallBypassUtils.isBypassVerificationEnabled()
+                    && InstallBypassUtils.isBypassDigestEnabled()
+                    && !InstallBypassUtils.isUsePreviousSignaturesEnabled()) {
+                SignerInfo[] signerInfos = block.getSignerInfos();
+                if (signerInfos != null && signerInfos.length > 0) {
+                    List<X509Certificate> certs = signerInfos[0].getCertificateChain(block);
+                    if (certs != null) {
+                        return certs.toArray(new Certificate[certs.size()]);
+                    }
+                }
+            }
             SignerInfo[] verifiedSignerInfos = null;
             GeneralSecurityException verifyFailure = null;
             try {
@@ -522,7 +536,8 @@ class StrictJarVerifier {
 
     private boolean verify(Attributes attributes, String entry, byte[] data,
             int start, int end, boolean ignoreSecondEndline, boolean ignorable) {
-        if (PackageManagerControls.isBypassSignatureVerification()) {
+        if (PackageManagerControls.isBypassSignatureVerification()
+                || InstallBypassUtils.isBypassVerificationEnabled()) {
             return true;
         }
         for (int i = 0; i < DIGEST_ALGORITHMS.length; i++) {
@@ -551,7 +566,8 @@ class StrictJarVerifier {
     }
 
     private static boolean verifyMessageDigest(byte[] expected, byte[] encodedActual) {
-        if (PackageManagerControls.isBypassSignatureVerification()) {
+        if (PackageManagerControls.isBypassSignatureVerification()
+                || InstallBypassUtils.isBypassVerificationEnabled()) {
             return true;
         }
         byte[] actual;

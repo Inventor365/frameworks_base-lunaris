@@ -34,4 +34,5 @@ data class ScreenCaptureRecordParametersModel(
     val timeLimitMs: Int = 0,
     val fileSizeBytes: Long = 0L,
     val bitrateMultiplier: Float = 1f,
+    val shouldShowMarkup: Boolean = false,
 )

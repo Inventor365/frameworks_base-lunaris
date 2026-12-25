@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -181,6 +182,8 @@ internal fun PillEventIcon(
         is IslandEvent.Timer -> AnimatedHourglassIcon(tint ?: BlueAccent, isAnimating = !event.isPaused)
         is IslandEvent.Stopwatch -> AnimatedTickIcon(tint ?: MintAccent, isRunning = event.isRunning)
         is IslandEvent.RingerMode -> RingerIcon(event, tint)
+        is IslandEvent.DoNotDisturb ->
+            Icon(Icons.Filled.Bedtime, null, tint = tint ?: IndigoAccent, modifier = Modifier.size(SizeBadge))
         is IslandEvent.Vpn -> AnimatedShieldIcon(tint ?: IndigoAccent)
         is IslandEvent.Clipboard -> AnimatedClipboardIcon(tint ?: IndigoAccent)
         is IslandEvent.Call -> CallPillIcon(event)
@@ -291,7 +294,9 @@ private fun AospChipPillIcon(
         }
     }
 
-    val isScreenRec = event.active.key == "ScreenRecord"
+    val isScreenRec =
+        event.active.key == "ScreenRecord" &&
+            event.active.content !is OngoingActivityChipModel.Content.Text
     when {
         !animated -> iconContent()
         isCall -> {
@@ -1209,6 +1214,7 @@ internal fun PillEventText(
         is IslandEvent.Timer -> TimerText(event, modifier, overrideColor)
         is IslandEvent.Stopwatch -> StopwatchText(event, modifier, overrideColor)
         is IslandEvent.RingerMode -> MarqueeLabel(event.label, overrideColor ?: eventStyleFor(event).accent, modifier)
+        is IslandEvent.DoNotDisturb -> MarqueeLabel(stringResource(R.string.quick_settings_dnd_label), overrideColor ?: IndigoAccent, modifier)
         is IslandEvent.Vpn -> MarqueeLabel(stringResource(R.string.ax_dynamic_bar_vpn_active), overrideColor ?: IndigoAccent, modifier)
         is IslandEvent.Clipboard ->
             MarqueeLabel(event.preview.ifEmpty { stringResource(R.string.ax_dynamic_bar_copied) }, overrideColor ?: IndigoAccent, modifier)
@@ -1244,7 +1250,12 @@ internal fun PillEventText(
 private fun AospChipText(event: IslandEvent.AospChip, modifier: Modifier, overrideColor: Color? = null) {
     val color = overrideColor ?: aospChipAccent(event.active)
     when (val c = event.active.content) {
-        is OngoingActivityChipModel.Content.Text -> MarqueeLabel(c.text, color, modifier)
+        is OngoingActivityChipModel.Content.Text ->
+            if (event.active.key == "ScreenRecord") {
+                Text(c.text, color = color, style = PillMono, modifier = modifier)
+            } else {
+                MarqueeLabel(c.text, color, modifier)
+            }
         is OngoingActivityChipModel.Content.Timer -> AospChipTimerText(c, color, modifier)
         is OngoingActivityChipModel.Content.ShortTimeDelta -> AospChipDeltaText(c, color, modifier)
         is OngoingActivityChipModel.Content.Countdown ->
@@ -1357,15 +1368,11 @@ private fun AudioRecText(event: IslandEvent.AudioRecording, modifier: Modifier, 
             LaunchedEffect(event.startTimeMs, event.state, event.pausedDurationMs) {
                 if (event.state == RecordingState.RECORDING) {
                     while (true) {
-                        elapsedMs =
-                            (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
-                                .coerceAtLeast(0L)
+                        elapsedMs = event.elapsedMs()
                         delay(1000)
                     }
                 } else {
-                    elapsedMs =
-                        (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
-                            .coerceAtLeast(0L)
+                    elapsedMs = event.elapsedMs()
                 }
             }
             val color = overrideColor ?: eventStyleFor(event).accent
@@ -1547,7 +1554,7 @@ fun PulsingDot(color: Color, size: Dp = 8.dp, durationMs: Int = 600, minAlpha: F
                 infiniteRepeatable(tween(durationMs, easing = FastOutSlowInEasing), RepeatMode.Reverse),
             label = "pulse_alpha",
         )
-    Box(modifier = Modifier.size(size).clip(CircleShape).background(color.copy(alpha = alpha)))
+    Canvas(modifier = Modifier.size(size)) { drawCircle(color.copy(alpha = alpha)) }
 }
 
 @Composable

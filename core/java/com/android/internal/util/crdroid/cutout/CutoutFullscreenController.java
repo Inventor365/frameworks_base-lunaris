@@ -24,17 +24,17 @@ import android.database.ContentObserver;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.UserHandle;
+import android.provider.Settings;
 import android.text.TextUtils;
 
-import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
-import android.provider.Settings;
-
 public class CutoutFullscreenController {
-    private Set<String> mApps = new HashSet<>();
-    private Context mContext;
+    private volatile Set<String> mApps = Collections.emptySet();
+    private final Context mContext;
+    private SettingsObserver mObserver;
 
     private final boolean isAvailable;
 
@@ -42,16 +42,23 @@ public class CutoutFullscreenController {
         mContext = context;
         final Resources resources = mContext.getResources();
 
-	final String displayCutout = resources.getString(com.android.internal.R.string.config_mainBuiltInDisplayCutout);
+        final String displayCutout = resources.getString(
+                com.android.internal.R.string.config_mainBuiltInDisplayCutout);
         isAvailable = !TextUtils.isEmpty(displayCutout);
 
         if (!isAvailable) {
             return;
         }
 
-        SettingsObserver observer = new SettingsObserver(
-                new Handler(Looper.getMainLooper()));
-        observer.observe();
+        mObserver = new SettingsObserver(new Handler(Looper.getMainLooper()));
+        mObserver.observe();
+    }
+
+    public void unregister() {
+        if (mObserver != null) {
+            mContext.getContentResolver().unregisterContentObserver(mObserver);
+            mObserver = null;
+        }
     }
 
     public boolean isSupported() {
@@ -59,27 +66,57 @@ public class CutoutFullscreenController {
     }
 
     public boolean shouldForceCutoutFullscreen(String packageName) {
-        return isSupported() && mApps.contains(packageName);
+        if (!isAvailable || TextUtils.isEmpty(packageName)) {
+            return false;
+        }
+        final Set<String> apps = mApps;
+        return !apps.isEmpty() && apps.contains(packageName);
     }
 
     public Set<String> getApps() {
-        return mApps;
+        return new HashSet<>(mApps);
     }
 
     public void addApp(String packageName) {
-        mApps.add(packageName);
-        Settings.System.putString(mContext.getContentResolver(),
-                Settings.System.FORCE_FULLSCREEN_CUTOUT_APPS, String.join(",", mApps));
+        if (!isAvailable || TextUtils.isEmpty(packageName)) {
+            return;
+        }
+        Set<String> updated = new HashSet<>(mApps);
+        if (updated.add(packageName)) {
+            setApps(updated);
+            Settings.System.putStringForUser(mContext.getContentResolver(),
+                    Settings.System.FORCE_FULLSCREEN_CUTOUT_APPS, String.join(",", updated),
+                    UserHandle.USER_CURRENT);
+        }
     }
 
     public void removeApp(String packageName) {
-        mApps.remove(packageName);
-        Settings.System.putString(mContext.getContentResolver(),
-                Settings.System.FORCE_FULLSCREEN_CUTOUT_APPS, String.join(",", mApps));
+        if (!isAvailable || TextUtils.isEmpty(packageName)) {
+            return;
+        }
+        Set<String> updated = new HashSet<>(mApps);
+        if (updated.remove(packageName)) {
+            setApps(updated);
+            Settings.System.putStringForUser(mContext.getContentResolver(),
+                    Settings.System.FORCE_FULLSCREEN_CUTOUT_APPS, String.join(",", updated),
+                    UserHandle.USER_CURRENT);
+        }
     }
 
     public void setApps(Set<String> apps) {
-        mApps = apps;
+        if (apps == null || apps.isEmpty()) {
+            mApps = Collections.emptySet();
+            return;
+        }
+        Set<String> sanitized = new HashSet<>();
+        for (String app : apps) {
+            if (!TextUtils.isEmpty(app)) {
+                sanitized.add(app);
+            }
+        }
+        mApps = sanitized.isEmpty()
+                ? Collections.emptySet()
+                : Collections.unmodifiableSet(sanitized);
     }
 
     class SettingsObserver extends ContentObserver {
@@ -108,10 +145,16 @@ public class CutoutFullscreenController {
             String apps = Settings.System.getStringForUser(resolver,
                     Settings.System.FORCE_FULLSCREEN_CUTOUT_APPS,
                     UserHandle.USER_CURRENT);
-            if (apps != null) {
-                setApps(new HashSet<>(Arrays.asList(apps.split(","))));
+            if (!TextUtils.isEmpty(apps)) {
+                Set<String> parsed = new HashSet<>();
+                for (String app : apps.split(",")) {
+                    if (!TextUtils.isEmpty(app)) {
+                        parsed.add(app);
+                    }
+                }
+                setApps(parsed);
             } else {
-                setApps(new HashSet<>());
+                setApps(Collections.emptySet());
             }
         }
     }

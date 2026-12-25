@@ -37,6 +37,7 @@ import com.android.internal.pm.pkg.component.ParsedProvider;
 import com.android.internal.pm.pkg.component.ParsedService;
 import com.android.internal.pm.pkg.parsing.ParsingPackageHidden;
 import com.android.internal.util.ArrayUtils;
+import com.android.internal.util.lunaris.InstallBypassUtils;
 import com.android.server.SystemConfig;
 import com.android.server.pm.pkg.AndroidPackage;
 import com.android.server.pm.pkg.PackageState;
@@ -234,6 +235,7 @@ public class AndroidPackageUtils {
             isAllowedToUseHiddenApis = true;
         } else if (packageState.isSystem()) {
             isAllowedToUseHiddenApis = pkg.isNonSdkApiRequested()
+                    || InstallBypassUtils.isAllowHiddenApisForSystemAppsEnabled()
                     || SystemConfig.getInstance().getHiddenApiWhitelistedApps().contains(
                     pkg.getPackageName());
         } else {

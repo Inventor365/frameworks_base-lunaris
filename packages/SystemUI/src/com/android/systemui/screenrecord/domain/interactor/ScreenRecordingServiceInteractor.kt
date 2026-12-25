@@ -64,6 +64,7 @@ constructor(
 ) : ScreenRecordingStartStopInteractor {
     private val serviceCallback = ServiceCallback()
     private val isServiceBound = MutableStateFlow(false)
+    @Volatile private var boundService: IScreenRecordingService? = null
     private val service: Flow<IScreenRecordingService?> =
         isServiceBound
             .flatMapLatest { currentIsServiceBound ->
@@ -71,6 +72,7 @@ constructor(
             }
             .pairwiseBy { old: IScreenRecordingService?, new: IScreenRecordingService? ->
                 old?.setCallback(null)
+                boundService = new
                 if (new == null) {
                     // The service died. Update isServiceBound to match its state
                     isServiceBound.value = false
@@ -138,6 +140,10 @@ constructor(
         }
     }
 
+    override fun setPaused(paused: Boolean) {
+        if (status.value is Status.Started) boundService?.setPaused(paused)
+    }
+
     @WorkerThread
     private fun bindService(): Flow<IScreenRecordingService?> = conflatedCallbackFlow {
         val userHandle = userRepository.selectedUser.value.userInfo.userHandle
@@ -179,6 +185,10 @@ constructor(
         }
 
         override fun onRecordingSaved(recordingUri: Uri?, thumbnail: Icon?) {}
+
+        override fun onPausedChanged(paused: Boolean) {
+            screenRecordUxController.updatePaused(paused)
+        }
     }
 
     private data class RecordingContext(val status: Status, val service: IScreenRecordingService?)

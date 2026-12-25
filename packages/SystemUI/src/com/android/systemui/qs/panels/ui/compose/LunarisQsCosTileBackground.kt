@@ -40,6 +40,13 @@ import androidx.compose.ui.unit.dp
 
 internal val LocalLunarisQsCosTileBackground = staticCompositionLocalOf { false }
 
+private class CosBorderCache {
+    val path = Path()
+    var outer: RoundRect? = null
+    var uniform = true
+    var cornerRadius = CornerRadius.Zero
+}
+
 @Composable
 internal fun Modifier.lunarisQsCosTileBorder(
     shape: RoundedCornerShape,
@@ -50,9 +57,15 @@ internal fun Modifier.lunarisQsCosTileBorder(
     fluidFillPath: Path? = null,
 ): Modifier {
     if (!enabled) return this
-    val path = remember { Path() }
+    val hasGap = horizontalGap != null
+    val fullCache = remember { CosBorderCache() }
+    val startCache = remember(hasGap) { if (hasGap) CosBorderCache() else null }
+    val endCache = remember(hasGap) { if (hasGap) CosBorderCache() else null }
 
     return drawWithCache {
+        fullCache.outer = null
+        startCache?.outer = null
+        endCache?.outer = null
         val strokeWidth = 0.5.dp.toPx().coerceAtMost(size.minDimension)
         val featherWidth = (strokeWidth + 1f).coerceAtMost(size.minDimension)
         val inset = featherWidth / 2f
@@ -65,24 +78,21 @@ internal fun Modifier.lunarisQsCosTileBorder(
         )
         val stroke = Stroke(width = strokeWidth)
         val feather = Stroke(width = featherWidth)
-        var cachedOuter: RoundRect? = null
-        var cachedUniform = true
-        var cachedTl = CornerRadius.Zero
         fun CornerRadius.insetRadius() =
             CornerRadius((x - inset).coerceAtLeast(0f), (y - inset).coerceAtLeast(0f))
-        fun DrawScope.drawBorder(outer: RoundRect) {
+        fun DrawScope.drawBorder(outer: RoundRect, cache: CosBorderCache) {
             if (outer.width <= inset * 2 || outer.height <= inset * 2) return
-            if (outer != cachedOuter) {
-                cachedOuter = outer
+            if (outer != cache.outer) {
+                cache.outer = outer
                 val tl = outer.topLeftCornerRadius.insetRadius()
                 val tr = outer.topRightCornerRadius.insetRadius()
                 val br = outer.bottomRightCornerRadius.insetRadius()
                 val bl = outer.bottomLeftCornerRadius.insetRadius()
-                cachedTl = tl
-                cachedUniform = tl == tr && tr == br && br == bl
-                if (!cachedUniform) {
-                    path.rewind()
-                    path.addRoundRect(
+                cache.cornerRadius = tl
+                cache.uniform = tl == tr && tr == br && br == bl
+                if (!cache.uniform) {
+                    cache.path.rewind()
+                    cache.path.addRoundRect(
                         RoundRect(
                             left = outer.left + inset,
                             top = outer.top + inset,
@@ -96,14 +106,14 @@ internal fun Modifier.lunarisQsCosTileBorder(
                     )
                 }
             }
-            if (cachedUniform) {
+            if (cache.uniform) {
                 val rectTopLeft = Offset(outer.left + inset, outer.top + inset)
                 val rectSize = Size(outer.width - 2 * inset, outer.height - 2 * inset)
                 drawRoundRect(
                     brush = brush,
                     topLeft = rectTopLeft,
                     size = rectSize,
-                    cornerRadius = cachedTl,
+                    cornerRadius = cache.cornerRadius,
                     alpha = 0.18f,
                     style = feather,
                 )
@@ -111,12 +121,12 @@ internal fun Modifier.lunarisQsCosTileBorder(
                     brush = brush,
                     topLeft = rectTopLeft,
                     size = rectSize,
-                    cornerRadius = cachedTl,
+                    cornerRadius = cache.cornerRadius,
                     style = stroke,
                 )
             } else {
-                drawPath(path, brush, alpha = 0.18f, style = feather)
-                drawPath(path, brush, style = stroke)
+                drawPath(cache.path, brush, alpha = 0.18f, style = feather)
+                drawPath(cache.path, brush, style = stroke)
             }
         }
         onDrawWithContent {
@@ -126,18 +136,23 @@ internal fun Modifier.lunarisQsCosTileBorder(
                 val outline = shape.createOutline(size, layoutDirection, this)
                 val outer = (outline as? Outline.Rounded)?.roundRect
                     ?: RoundRect(0f, 0f, size.width, size.height)
-                if (gap == null) {
-                    drawBorder(outer)
+                if (gap == null || startCache == null || endCache == null) {
+                    drawBorder(outer, fullCache)
                 } else {
                     val endRadius = outer.topLeftCornerRadius.x
                     val insideRadius = trackInsideCornerSize.toPx()
-                    fun drawSegment(left: Float, right: Float, outerAtLeft: Boolean) {
+                    fun drawSegment(
+                        cache: CosBorderCache,
+                        left: Float,
+                        right: Float,
+                        outerAtLeft: Boolean,
+                    ) {
                         val width = right - left
                         if (width <= 0f) return
                         val activeSide = outerAtLeft == (layoutDirection == LayoutDirection.Ltr)
                         if (fluidFillPath != null && activeSide) {
                             clipRect(left = left, right = right) {
-                                clipPath(fluidFillPath) { drawBorder(outer) }
+                                clipPath(fluidFillPath) { drawBorder(outer, fullCache) }
                             }
                             return
                         }
@@ -156,11 +171,12 @@ internal fun Modifier.lunarisQsCosTileBorder(
                                 topRightCornerRadius = endCorner,
                                 bottomRightCornerRadius = endCorner,
                                 bottomLeftCornerRadius = startCorner,
-                            )
+                            ),
+                            cache,
                         )
                     }
-                    drawSegment(0f, gap.start.coerceIn(0f, size.width), true)
-                    drawSegment(gap.endInclusive.coerceIn(0f, size.width), size.width, false)
+                    drawSegment(startCache, 0f, gap.start.coerceIn(0f, size.width), true)
+                    drawSegment(endCache, gap.endInclusive.coerceIn(0f, size.width), size.width, false)
                 }
             }
         }

@@ -9502,6 +9502,22 @@
     <permission android:name="android.permission.APP_DATA_RESTORE"
                 android:protectionLevel="signature|privileged" />
 
+    <!-- @SystemApi Allows an application to draw motion cues.
+         <p>Protection level: signature|privileged
+         @FlaggedApi(android.app.Flags.FLAG_ENABLE_MOTION_CUES)
+         @hide -->
+    <permission
+        android:name="android.permission.DRAW_MOTION_CUES"
+        android:protectionLevel="signature|privileged" />
+
+    <!-- @SystemApi Allows the holder to bind to the motion cues service
+         <p>Protection level: signature|privileged
+         @FlaggedApi(android.app.Flags.FLAG_ENABLE_MOTION_CUES)
+         @hide -->
+    <permission
+        android:name="android.permission.BIND_MOTION_CUES_SERVICE"
+        android:protectionLevel="signature|privileged" />
+
     <!-- Attribution for Geofencing service. -->
     <attribution android:tag="GeofencingService" android:label="@string/geofencing_service"/>
     <!-- Attribution for Country Detector. -->

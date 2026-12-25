@@ -25,8 +25,6 @@ import android.util.Size
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
-import androidx.core.animation.CycleInterpolator
-import androidx.core.animation.ObjectAnimator
 import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
@@ -48,7 +46,6 @@ import com.android.systemui.lifecycle.repeatWhenAttached
 import com.android.systemui.plugins.FalsingManager
 import com.android.systemui.res.R
 import com.android.systemui.statusbar.VibratorHelper
-import com.android.systemui.util.doOnEnd
 import com.google.android.msdl.domain.MSDLPlayer
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
@@ -94,6 +91,7 @@ constructor(
         val configurationBasedDimensions = MutableStateFlow(loadFromResources(view))
         val hapticsViewModel = hapticsViewModelFactory.create()
         var latestViewModel: KeyguardQuickAffordanceViewModel? = null
+        val swipeListenerHolder = SwipeListenerHolder()
 
         val disposableHandle =
             view.repeatWhenAttached {
@@ -104,7 +102,8 @@ constructor(
                             updateButton(
                                 view = button,
                                 viewModel = buttonModel,
-                                hapticsViewModel,
+                                hapticsViewModel = hapticsViewModel,
+                                swipeListenerHolder = swipeListenerHolder,
                                 messageDisplayer = messageDisplayer,
                             )
                         }
@@ -132,6 +131,7 @@ constructor(
             }
 
             override fun destroy() {
+                swipeListenerHolder.clear()
                 view.setOnApplyWindowInsetsListener(null)
                 disposableHandle.dispose()
             }
@@ -143,11 +143,13 @@ constructor(
         view: ImageView,
         viewModel: KeyguardQuickAffordanceViewModel,
         hapticsViewModel: KeyguardQuickAffordanceHapticViewModel,
+        swipeListenerHolder: SwipeListenerHolder,
         messageDisplayer: (Int) -> Unit,
     ) {
         hapticsViewModel.updateActivatedHistory(viewModel.isActivated)
         logger.logUpdate(viewModel)
         if (!viewModel.isVisible) {
+            swipeListenerHolder.clear()
             view.isInvisible = true
             return
         }
@@ -182,55 +184,41 @@ constructor(
         view.isActivated = viewModel.isActivated
         view.isSelected = viewModel.isSelected
         updateButtonColors(view, viewModel)
-        view
-            .animate()
-            .scaleX(if (viewModel.isSelected) SCALE_SELECTED_BUTTON else 1f)
-            .scaleY(if (viewModel.isSelected) SCALE_SELECTED_BUTTON else 1f)
-            .start()
+        if (viewModel.isSelected || swipeListenerHolder.listener?.isAnimatingOrDragging != true) {
+            view
+                .animate()
+                .scaleX(if (viewModel.isSelected) SCALE_SELECTED_BUTTON else 1f)
+                .scaleY(if (viewModel.isSelected) SCALE_SELECTED_BUTTON else 1f)
+                .start()
+        }
 
         view.isClickable = viewModel.isClickable
         if (viewModel.isClickable) {
-            if (viewModel.singleTap || !viewModel.useLongPress) {
+            if (viewModel.useSwipe || (!viewModel.singleTap && viewModel.useLongPress)) {
+                val swipeTouchListener =
+                    swipeListenerHolder.listener?.also { it.updateViewModel(viewModel) }
+                        ?: KeyguardQuickAffordanceSwipeTouchListener(
+                                view = view,
+                                viewModel = viewModel,
+                                hapticsViewModel = hapticsViewModel,
+                                messageDisplayer = messageDisplayer,
+                                vibratorHelper = vibratorHelper,
+                                falsingManager = falsingManager,
+                                logger = logger,
+                            )
+                            .also { swipeListenerHolder.listener = it }
+                view.setOnTouchListener(swipeTouchListener)
+                view.setOnClickListener(null)
+                view.updateLongClickListener(null)
+            } else {
+                swipeListenerHolder.clear()
+                view.setOnTouchListener(null)
                 view.setOnClickListener(OnClickListener(viewModel, checkNotNull(falsingManager), vibratorHelper))
                 view.updateLongClickListener(null)
-            } else if (viewModel.useLongPress) {
-                val onTouchListener =
-                    KeyguardQuickAffordanceOnTouchListener(
-                        view,
-                        viewModel,
-                        messageDisplayer,
-                        vibratorHelper,
-                        falsingManager,
-                    )
-                view.setOnTouchListener(onTouchListener)
-                view.setOnClickListener {
-                    messageDisplayer.invoke(R.string.keyguard_affordance_press_too_short)
-                    val amplitude =
-                        view.context.resources
-                            .getDimensionPixelSize(R.dimen.keyguard_affordance_shake_amplitude)
-                            .toFloat()
-                    val shakeAnimator =
-                        ObjectAnimator.ofFloat(view, "translationX", -amplitude / 2, amplitude / 2)
-                    shakeAnimator.duration =
-                        KeyguardBottomAreaVibrations.ShakeAnimationDuration.inWholeMilliseconds
-                    shakeAnimator.interpolator =
-                        CycleInterpolator(KeyguardBottomAreaVibrations.ShakeAnimationCycles)
-                    shakeAnimator.doOnEnd { view.translationX = 0f }
-                    shakeAnimator.start()
-
-                    hapticsViewModel.onQuickAffordanceClick()
-                    logger.logQuickAffordanceTapped(viewModel.configKey)
-                }
-                view.onLongClickListener =
-                    OnLongClickListener(
-                        falsingManager,
-                        viewModel,
-                        hapticsViewModel,
-                        onTouchListener,
-                    )
             }
         } else {
-            view.onLongClickListener = null
+            swipeListenerHolder.clear()
+            view.updateLongClickListener(null)
             view.setOnClickListener(null)
             view.setOnTouchListener(null)
         }
@@ -330,34 +318,14 @@ constructor(
         }
     }
 
-    private class OnLongClickListener(
-        private val falsingManager: FalsingManager?,
-        private val viewModel: KeyguardQuickAffordanceViewModel,
-        private val hapticsViewModel: KeyguardQuickAffordanceHapticViewModel,
-        private val onTouchListener: KeyguardQuickAffordanceOnTouchListener,
-    ) : View.OnLongClickListener {
-        override fun onLongClick(view: View): Boolean {
-            if (falsingManager?.isFalseLongTap(FalsingManager.MODERATE_PENALTY) == true) {
-                return true
-            }
-
-            if (viewModel.configKey != null) {
-                hapticsViewModel.onQuickAffordanceLongPress(viewModel.isActivated)
-                viewModel.onClicked(
-                    KeyguardQuickAffordanceViewModel.OnClickedParameters(
-                        configKey = viewModel.configKey,
-                        expandable = Expandable.fromView(view),
-                        slotId = viewModel.slotId,
-                    )
-                )
-            }
-
-            onTouchListener.cancel()
-            return true
-        }
-
-        override fun onLongClickUseDefaultHapticFeedback(view: View) = false
-    }
-
     private data class ConfigurationBasedDimensions(val buttonSizePx: Size)
+
+    private class SwipeListenerHolder {
+        var listener: KeyguardQuickAffordanceSwipeTouchListener? = null
+
+        fun clear() {
+            listener?.reset()
+            listener = null
+        }
+    }
 }

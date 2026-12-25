@@ -116,6 +116,7 @@ constructor(
                     )
                 }
             }
+            maybeClearHardDozeAmountOverrideHidingNotifs()
         }
 
     var willWakeUp = false

@@ -83,7 +83,14 @@ constructor(
                 screenRecordRepository.screenRecordState,
                 mediaProjectionRepository.mediaProjectionState,
                 shouldAssumeIsRecording,
-            ) { screenRecordState, mediaProjectionState, shouldAssumeIsRecording ->
+                screenRecordRepository.pauseState,
+                screenRecordRepository.controlState,
+            ) {
+                screenRecordState,
+                mediaProjectionState,
+                shouldAssumeIsRecording,
+                pauseState,
+                controlState ->
                 if (shouldAssumeIsRecording && screenRecordState is ScreenRecordModel.Starting) {
                     logger.log(
                         TAG,
@@ -139,6 +146,8 @@ constructor(
                             ScreenRecordChipModel.Recording(
                                 hostPackage = hostPackage,
                                 recordedTask = recordedTask,
+                                pauseState = pauseState,
+                                controlState = controlState,
                             )
                         }
                     }
@@ -149,6 +158,18 @@ constructor(
     /** Stops the recording. */
     fun stopRecording() {
         scope.launch { screenRecordRepository.stopRecording(StopReason.STOP_PRIVACY_CHIP) }
+    }
+
+    fun setPaused(paused: Boolean) {
+        scope.launch { screenRecordRepository.setPaused(paused) }
+    }
+
+    fun setAudioMuted(muted: Boolean) {
+        scope.launch { screenRecordRepository.setAudioMuted(muted) }
+    }
+
+    fun setCameraOn(on: Boolean) {
+        scope.launch { screenRecordRepository.setCameraOn(on) }
     }
 
     companion object {

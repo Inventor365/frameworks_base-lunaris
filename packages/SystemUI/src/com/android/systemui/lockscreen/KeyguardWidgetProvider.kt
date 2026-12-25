@@ -100,6 +100,10 @@ class KeyguardWidgetProvider : ContentProvider() {
                         putBoolean("ok", store.change(WidgetEntry.from(data)))
                     }
                     "enable" -> Bundle().apply { putBoolean("ok", store.setEnabled(arg == "true")) }
+                    "blur" -> Bundle().apply { putBoolean("ok", store.setBlur(arg == "true")) }
+                    "clearBackground" -> Bundle().apply {
+                        putBoolean("ok", store.setClearBackground(arg == "true"))
+                    }
                     else -> throw IllegalArgumentException("Unknown widget operation")
                 }
             }

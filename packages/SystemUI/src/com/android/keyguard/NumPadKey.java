@@ -20,6 +20,7 @@ import static com.android.systemui.Flags.bouncerUiRevamp2;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.TypedArray;
+import android.graphics.Canvas;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -60,6 +61,7 @@ public class NumPadKey extends ViewGroup implements NumPadAnimationListener {
 
     @Nullable
     private NumPadAnimator mAnimator;
+    private final NumPadJellyController mJellyController;
     private int mOrientation;
     @Nullable
     private BouncerHapticPlayer mBouncerHapticPlayer;
@@ -99,6 +101,17 @@ public class NumPadKey extends ViewGroup implements NumPadAnimationListener {
     protected NumPadKey(Context context, AttributeSet attrs, int defStyle, int contentResource) {
         super(context, attrs, defStyle);
         setFocusable(true);
+        setWillNotDraw(false);
+        mJellyController = new NumPadJellyController(this, pressed -> {
+            if (mAnimator == null || !mAnimationsEnabled) {
+                return;
+            }
+            if (pressed) {
+                mAnimator.expand();
+            } else {
+                mAnimator.contract();
+            }
+        });
 
         TypedArray a = context.obtainStyledAttributes(attrs, R.styleable.NumPadKey, defStyle,
                 contentResource);
@@ -130,6 +143,7 @@ public class NumPadKey extends ViewGroup implements NumPadAnimationListener {
         } else {
             mAnimator = null;
         }
+        syncJellyColors();
 
         if (bouncerUiRevamp2()) {
             mDigitText.setTypeface(
@@ -177,21 +191,90 @@ public class NumPadKey extends ViewGroup implements NumPadAnimationListener {
         mKlondikeText.setTextColor(klondikeColor);
 
         if (mAnimator != null) mAnimator.reloadColors(getContext());
+        syncJellyColors();
+    }
+
+    private void syncJellyColors() {
+        if (mAnimator != null) {
+            mJellyController.updateColors(
+                    mAnimator.getNormalBackgroundColor(),
+                    mAnimator.getPressedBackgroundColor(),
+                    mAnimator.getTextColorPrimary());
+        } else {
+            int textColor = getContext().getColor(Color.digit);
+            int pressedBgColor = getContext().getColor(Color.bgPressed);
+            mJellyController.updateColors(0, pressedBgColor, textColor);
+        }
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        mJellyController.drawOverlay(canvas);
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        switch(event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                doHapticKeyClick();
-                if (mAnimator != null && mAnimationsEnabled) mAnimator.expand();
-                break;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                if (mAnimator != null && mAnimationsEnabled) mAnimator.contract();
-                break;
+        int action = event.getActionMasked();
+        if (isEnabled() || action != MotionEvent.ACTION_DOWN) {
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:
+                    doHapticKeyClick();
+                    if (mAnimator != null && mAnimationsEnabled) mAnimator.expand();
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (mAnimator != null && mAnimationsEnabled) mAnimator.contract();
+                    break;
+            }
+            if (mAnimationsEnabled) {
+                mJellyController.onTouchEvent(event);
+            }
         }
         return super.onTouchEvent(event);
+    }
+
+    @Override
+    public boolean onHoverEvent(MotionEvent event) {
+        if (mAnimationsEnabled && isEnabled()) {
+            mJellyController.onHoverEvent(event);
+        }
+        return super.onHoverEvent(event);
+    }
+
+    @Override
+    public void setEnabled(boolean enabled) {
+        super.setEnabled(enabled);
+        if (!enabled) {
+            mJellyController.reset();
+            if (mAnimator != null) {
+                mAnimator.reset();
+            }
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        mJellyController.reset();
+        if (mAnimator != null) {
+            mAnimator.reset();
+        }
+    }
+
+    @Override
+    public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        if (!isVisible) {
+            mJellyController.reset();
+            if (mAnimator != null) {
+                mAnimator.reset();
+            }
+        }
+    }
+
+    void resetJelly() {
+        mJellyController.reset();
     }
 
     @Override
@@ -260,6 +343,10 @@ public class NumPadKey extends ViewGroup implements NumPadAnimationListener {
      */
     public void setAnimationEnabled(boolean enabled) {
         mAnimationsEnabled = enabled;
+        mJellyController.setEnabled(enabled);
+        if (!enabled && mAnimator != null) {
+            mAnimator.reset();
+        }
     }
 
     @Override

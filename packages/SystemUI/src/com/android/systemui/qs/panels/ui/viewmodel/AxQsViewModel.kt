@@ -60,6 +60,7 @@ import com.android.systemui.qs.panels.shared.model.LunarisQsWidgetKey
 import com.android.systemui.qs.panels.shared.model.LunarisQsSliderKey
 import com.android.systemui.qs.panels.shared.model.LunarisQsSliderStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsMediaStyle
+import com.android.systemui.qs.panels.shared.model.LunarisQsMediaWideStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsNotificationMediaStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsTileFolder
 import com.android.systemui.qs.panels.shared.model.LunarisQsTileFolderController
@@ -1192,7 +1193,7 @@ constructor(
 
     fun setMediaStyle(style: LunarisQsMediaStyle) = repository.setMediaStyle(style)
 
-    fun setMediaWideStyle(style: LunarisQsMediaStyle) = repository.setMediaWideStyle(style)
+    fun setMediaWideStyle(style: LunarisQsMediaWideStyle) = repository.setMediaWideStyle(style)
 
     fun setMediaMotionArt(enabled: Boolean) = repository.setMediaMotionArt(enabled)
 

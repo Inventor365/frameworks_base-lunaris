@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AvTimer
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
@@ -142,6 +143,11 @@ internal fun eventStyleFor(event: IslandEvent): EventStyle = when (event) {
             AudioManager.RINGER_MODE_VIBRATE -> R.string.ax_dynamic_bar_vibrate
             else -> R.string.ax_dynamic_bar_ring
         },
+    )
+    is IslandEvent.DoNotDisturb -> EventStyle(
+        accent = IndigoAccent,
+        icon = Icons.Filled.Bedtime,
+        labelRes = R.string.quick_settings_dnd_label,
     )
     is IslandEvent.Vpn -> EventStyle(
         accent = IndigoAccent,

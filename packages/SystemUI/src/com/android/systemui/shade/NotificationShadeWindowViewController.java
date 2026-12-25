@@ -417,6 +417,7 @@ public class NotificationShadeWindowViewController implements Dumpable {
         mView.setWindowRootViewKeyEventHandler(mWindowRootViewKeyEventHandler);
         mView.setInteractionEventHandler(new NotificationShadeWindowView.InteractionEventHandler() {
             boolean mLastInterceptWasDragDownHelper = false;
+            private boolean mCancellingForStackDrag;
 
             @Override
             public Boolean handleDispatchTouchEvent(MotionEvent ev) {
@@ -480,6 +481,25 @@ public class NotificationShadeWindowViewController implements Dumpable {
                 mFalsingCollector.onTouchEvent(ev);
                 if (isDown && mStackScrollLayout != null) {
                     mStackScrollLayout.closeMotoCompactPreviewIfOutsideTouch(ev);
+                }
+                if (mStackScrollLayout != null && !mCancellingForStackDrag
+                        && !(isDown && (mPrimaryBouncerInteractor.isBouncerShowing()
+                                || mAlternateBouncerInteractor.isVisibleState()))) {
+                    final boolean wasDragging = mStackScrollLayout.isLockscreenStackDragging();
+                    if (mStackScrollLayout.handleLockscreenStackDrag(ev)) {
+                        if (!wasDragging && !isDown) {
+                            MotionEvent cancel = MotionEvent.obtain(ev);
+                            cancel.setAction(MotionEvent.ACTION_CANCEL);
+                            mCancellingForStackDrag = true;
+                            try {
+                                mView.dispatchTouchEvent(cancel);
+                            } finally {
+                                mCancellingForStackDrag = false;
+                            }
+                            cancel.recycle();
+                        }
+                        return logDownOrFalseResultDispatch(ev, "lockscreen stack drag", true);
+                    }
                 }
                 if (mStackScrollLayout != null
                         && mStackScrollLayout.handleColorOsOutsideTouch(ev)) {

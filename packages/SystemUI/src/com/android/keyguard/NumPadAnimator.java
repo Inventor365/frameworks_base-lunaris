@@ -17,7 +17,6 @@ package com.android.keyguard;
 
 import static com.android.systemui.bouncer.shared.constants.KeyguardBouncerConstants.ColorId.NUM_PAD_BACKGROUND;
 
-import android.animation.Animator;
 import android.animation.AnimatorSet;
 import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
@@ -32,21 +31,21 @@ import android.widget.TextView;
 
 import androidx.annotation.StyleRes;
 
+import com.android.app.animation.Interpolators;
 import com.android.systemui.Flags;
-import com.android.systemui.bouncer.shared.constants.PinBouncerConstants.Animation;
 import com.android.systemui.bouncer.shared.constants.PinBouncerConstants.Color;
 import com.android.systemui.bouncer.ui.BouncerColors;
-
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * Provides background color and radius animations for key pad buttons.
  */
 class NumPadAnimator {
-    private ValueAnimator mExpandAnimator;
+    private static final long PRESS_COLOR_DURATION_MS = 45L;
+    private static final long RELEASE_COLOR_HOLD_MS = 24L;
+    private static final long RELEASE_COLOR_DURATION_MS = 260L;
+
+    private final ArgbEvaluator mArgbEvaluator = new ArgbEvaluator();
     private AnimatorSet mExpandAnimatorSet;
-    private ValueAnimator mContractAnimator;
     private AnimatorSet mContractAnimatorSet;
     private GradientDrawable mBackground;
     private Drawable mImageButton;
@@ -60,6 +59,7 @@ class NumPadAnimator {
     private float mEndRadius;
     private int mHeight;
     private int mWidth;
+    private boolean mIsExpanded;
 
     NumPadAnimator(Context context, final Drawable drawable,
             @StyleRes int style, Drawable buttonImage) {
@@ -77,15 +77,56 @@ class NumPadAnimator {
     }
 
     public void expand() {
+        mIsExpanded = true;
         mExpandAnimatorSet.cancel();
         mContractAnimatorSet.cancel();
         mExpandAnimatorSet.start();
     }
 
     public void contract() {
+        if (!mIsExpanded) {
+            return;
+        }
+        mIsExpanded = false;
         mExpandAnimatorSet.cancel();
         mContractAnimatorSet.cancel();
         mContractAnimatorSet.start();
+    }
+
+    public void reset() {
+        cancelAnimators();
+        mBackground.setColor(mNormalBackgroundColor);
+        if (mHeight > 0) {
+            mBackground.setCornerRadius(mStartRadius);
+        }
+        if (mDigitTextView != null) {
+            mDigitTextView.setTextColor(mTextColorPrimary);
+        }
+        if (mImageButton != null) {
+            mImageButton.setTint(mTextColorPrimary);
+        }
+    }
+
+    private void cancelAnimators() {
+        mIsExpanded = false;
+        if (mExpandAnimatorSet != null) {
+            mExpandAnimatorSet.cancel();
+        }
+        if (mContractAnimatorSet != null) {
+            mContractAnimatorSet.cancel();
+        }
+    }
+
+    int getNormalBackgroundColor() {
+        return mNormalBackgroundColor;
+    }
+
+    int getPressedBackgroundColor() {
+        return mPressedBackgroundColor;
+    }
+
+    int getTextColorPrimary() {
+        return mTextColorPrimary;
     }
 
     public void setProgress(float progress) {
@@ -106,9 +147,6 @@ class NumPadAnimator {
         mHeight = height;
         mStartRadius = height / 2f;
         mEndRadius = height / 4f;
-        mExpandAnimator.setFloatValues(mStartRadius, mEndRadius);
-        mContractAnimator.setFloatValues(mEndRadius, mStartRadius);
-        // Set initial corner radius.
         if (shouldUpdateHeight) {
             mBackground.setCornerRadius(mStartRadius);
         }
@@ -118,6 +156,7 @@ class NumPadAnimator {
      * Reload colors from resources.
      **/
     void reloadColors(Context context) {
+        cancelAnimators();
         boolean isNumPadKey = mImageButton == null;
 
         if (!Flags.bouncerUiRevamp2()) {
@@ -142,26 +181,17 @@ class NumPadAnimator {
     }
 
     private void createAnimators() {
-        // Actual values will be updated later, usually during an onLayout() call
-        mExpandAnimator = ValueAnimator.ofFloat(0f, 1f);
-        mExpandAnimator.setDuration(Animation.expansionDuration);
-        mExpandAnimator.setInterpolator(Animation.expansionInterpolator);
-        mExpandAnimator.addUpdateListener(
-                anim -> mBackground.setCornerRadius((float) anim.getAnimatedValue()));
-
-        List<Animator> expandAnimators = new ArrayList<>();
-        ValueAnimator expandBackgroundColorAnimator = ValueAnimator.ofObject(new ArgbEvaluator(),
+        ValueAnimator expandBackgroundColorAnimator = ValueAnimator.ofObject(mArgbEvaluator,
                 mNormalBackgroundColor, mPressedBackgroundColor);
-        expandBackgroundColorAnimator.setDuration(Animation.expansionColorDuration);
-        expandBackgroundColorAnimator.setInterpolator(Animation.expansionInterpolator);
+        expandBackgroundColorAnimator.setDuration(PRESS_COLOR_DURATION_MS);
+        expandBackgroundColorAnimator.setInterpolator(Interpolators.FAST_OUT_SLOW_IN);
         expandBackgroundColorAnimator.addUpdateListener(
                 animator -> mBackground.setColor((int) animator.getAnimatedValue()));
 
         ValueAnimator expandTextColorAnimator =
-                ValueAnimator.ofObject(new ArgbEvaluator(),
-                mTextColorPrimary, mTextColorPressed);
-        expandTextColorAnimator.setInterpolator(Animation.expansionInterpolator);
-        expandTextColorAnimator.setDuration(Animation.expansionColorDuration);
+                ValueAnimator.ofObject(mArgbEvaluator, mTextColorPrimary, mTextColorPressed);
+        expandTextColorAnimator.setInterpolator(Interpolators.FAST_OUT_SLOW_IN);
+        expandTextColorAnimator.setDuration(PRESS_COLOR_DURATION_MS);
         expandTextColorAnimator.addUpdateListener(valueAnimator -> {
             if (mDigitTextView != null) {
                 mDigitTextView.setTextColor((int) valueAnimator.getAnimatedValue());
@@ -171,47 +201,22 @@ class NumPadAnimator {
             }
         });
 
-        expandAnimators.add(mExpandAnimator);
-        expandAnimators.add(expandBackgroundColorAnimator);
-        expandAnimators.add(expandTextColorAnimator);
-
-        if (Flags.bouncerUiRevamp2()) {
-            ValueAnimator expandTextScaleAnimator = ValueAnimator.ofFloat(
-                    Animation.normalTextScaleX, Animation.pressedTextScaleX);
-            expandTextScaleAnimator.setInterpolator(Animation.expansionInterpolator);
-            expandTextScaleAnimator.setDuration(Animation.expansionDuration);
-            expandTextScaleAnimator.addUpdateListener(valueAnimator -> {
-                if (mDigitTextView != null) {
-                    mDigitTextView.setTextScaleX((Float) valueAnimator.getAnimatedValue());
-                }
-            });
-            expandAnimators.add(expandTextScaleAnimator);
-        }
-
         mExpandAnimatorSet = new AnimatorSet();
-        mExpandAnimatorSet.playTogether(expandAnimators);
+        mExpandAnimatorSet.playTogether(expandBackgroundColorAnimator, expandTextColorAnimator);
 
-        List<Animator> contractAnimators = new ArrayList<>();
-        mContractAnimator = ValueAnimator.ofFloat(1f, 0f);
-        mContractAnimator.setStartDelay(Animation.contractionStartDelay);
-        mContractAnimator.setDuration(Animation.contractionDuration);
-        mContractAnimator.setInterpolator(Animation.contractionRadiusInterpolator);
-        mContractAnimator.addUpdateListener(
-                anim -> mBackground.setCornerRadius((float) anim.getAnimatedValue()));
-        ValueAnimator contractBackgroundColorAnimator = ValueAnimator.ofObject(new ArgbEvaluator(),
+        ValueAnimator contractBackgroundColorAnimator = ValueAnimator.ofObject(mArgbEvaluator,
                 mPressedBackgroundColor, mNormalBackgroundColor);
-        contractBackgroundColorAnimator.setInterpolator(Animation.contractionColorInterpolator);
-        contractBackgroundColorAnimator.setStartDelay(Animation.contractionStartDelay);
-        contractBackgroundColorAnimator.setDuration(Animation.contractionDuration);
+        contractBackgroundColorAnimator.setInterpolator(Interpolators.STANDARD_DECELERATE);
+        contractBackgroundColorAnimator.setStartDelay(RELEASE_COLOR_HOLD_MS);
+        contractBackgroundColorAnimator.setDuration(RELEASE_COLOR_DURATION_MS);
         contractBackgroundColorAnimator.addUpdateListener(
                 animator -> mBackground.setColor((int) animator.getAnimatedValue()));
 
         ValueAnimator contractTextColorAnimator =
-                ValueAnimator.ofObject(new ArgbEvaluator(), mTextColorPressed,
-                mTextColorPrimary);
-        contractTextColorAnimator.setInterpolator(Animation.contractionColorInterpolator);
-        contractTextColorAnimator.setStartDelay(Animation.contractionStartDelay);
-        contractTextColorAnimator.setDuration(Animation.contractionDuration);
+                ValueAnimator.ofObject(mArgbEvaluator, mTextColorPressed, mTextColorPrimary);
+        contractTextColorAnimator.setInterpolator(Interpolators.STANDARD_DECELERATE);
+        contractTextColorAnimator.setStartDelay(RELEASE_COLOR_HOLD_MS);
+        contractTextColorAnimator.setDuration(RELEASE_COLOR_DURATION_MS);
         contractTextColorAnimator.addUpdateListener(valueAnimator -> {
             if (mDigitTextView != null) {
                 mDigitTextView.setTextColor((int) valueAnimator.getAnimatedValue());
@@ -221,24 +226,9 @@ class NumPadAnimator {
             }
         });
 
-        contractAnimators.add(mContractAnimator);
-        contractAnimators.add(contractBackgroundColorAnimator);
-        contractAnimators.add(contractTextColorAnimator);
-
-        if (Flags.bouncerUiRevamp2()) {
-            ValueAnimator contractTextScaleAnimator = ValueAnimator.ofFloat(
-                    Animation.pressedTextScaleX, Animation.normalTextScaleX);
-            contractTextScaleAnimator.setInterpolator(Animation.contractionRadiusInterpolator);
-            contractTextScaleAnimator.setDuration(Animation.contractionDuration);
-            contractTextScaleAnimator.addUpdateListener(valueAnimator -> {
-                if (mDigitTextView != null) {
-                    mDigitTextView.setTextScaleX((Float) valueAnimator.getAnimatedValue());
-                }
-            });
-            contractAnimators.add(contractTextScaleAnimator);
-        }
         mContractAnimatorSet = new AnimatorSet();
-        mContractAnimatorSet.playTogether(contractAnimators);
+        mContractAnimatorSet.playTogether(
+                contractBackgroundColorAnimator, contractTextColorAnimator);
     }
 }
 

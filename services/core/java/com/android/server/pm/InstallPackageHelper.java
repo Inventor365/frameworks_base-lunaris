@@ -135,6 +135,7 @@ import android.os.Environment;
 import android.os.FileUtils;
 import android.os.Message;
 import android.os.PowerManager;
+import android.os.PowerManagerInternal;
 import android.os.Process;
 import android.os.RemoteException;
 import android.os.SELinux;
@@ -174,7 +175,9 @@ import com.android.internal.pm.pkg.component.ParsedPermissionGroup;
 import com.android.internal.pm.pkg.parsing.ParsingPackageUtils;
 import com.android.internal.util.ArrayUtils;
 import com.android.internal.util.CollectionUtils;
+import com.android.internal.util.lunaris.InstallBypassUtils;
 import com.android.server.EventLogTags;
+import com.android.server.LocalServices;
 import com.android.server.criticalevents.CriticalEventLog;
 import com.android.server.pm.parsing.PackageCacher;
 import com.android.server.pm.parsing.pkg.AndroidPackageUtils;
@@ -231,6 +234,7 @@ final class InstallPackageHelper {
     private final Object mInternalLock = new Object();
     @GuardedBy("mInternalLock")
     private PowerManager.WakeLock mInstallingWakeLock;
+    private static final int INSTALL_BOOST_TIMEOUT_MS = 10000;
 
     // List of packages being installed
     private final Set<String> mInstallingPackages;
@@ -1032,6 +1036,7 @@ final class InstallPackageHelper {
         final Map<String, Boolean> createdAppId = new ArrayMap<>(requests.size());
         final Map<String, Settings.VersionInfo> versionInfos = new ArrayMap<>(requests.size());
         final long acquireTime = acquireWakeLock(requests.size());
+        startInstallBoost();
         try {
             CriticalEventLog.getInstance().logInstallPackagesStarted();
             if (prepareInstallPackages(requests)
@@ -1056,6 +1061,7 @@ final class InstallPackageHelper {
                 completeInstallProcess(requests, createdAppId, success);
                 Trace.traceEnd(TRACE_TAG_PACKAGE_MANAGER);
                 doPostInstall(requests, moveInfo);
+                endInstallBoost();
                 releaseWakeLock(acquireTime, requests.size());
             }
         }
@@ -1080,6 +1086,7 @@ final class InstallPackageHelper {
             completeInstallProcess(requests, createdAppId, success);
             Trace.traceEnd(TRACE_TAG_PACKAGE_MANAGER);
             doPostInstall(requests, moveInfo);
+            endInstallBoost();
             releaseWakeLock(acquireTime, requests.size());
         }
     }
@@ -1107,6 +1114,27 @@ final class InstallPackageHelper {
             if (request.getReturnCode() != PackageManager.INSTALL_SUCCEEDED) {
                 mRemovePackageHelper.removeCodePath(request.getCodeFile());
             }
+        }
+    }
+
+    private void startInstallBoost() {
+        if (!mPm.isSystemReady()) {
+            return;
+        }
+        final PowerManager powerManager = mContext.getSystemService(PowerManager.class);
+        final PowerManagerInternal powerManagerInternal =
+                LocalServices.getService(PowerManagerInternal.class);
+        if (powerManager != null && powerManagerInternal != null && powerManager.isInteractive()) {
+            powerManagerInternal.setNamedPowerBoost(
+                    PowerManagerInternal.NAMED_BOOST_INSTALL, INSTALL_BOOST_TIMEOUT_MS);
+        }
+    }
+
+    private void endInstallBoost() {
+        final PowerManagerInternal powerManagerInternal =
+                LocalServices.getService(PowerManagerInternal.class);
+        if (powerManagerInternal != null) {
+            powerManagerInternal.cancelNamedPowerBoost(PowerManagerInternal.NAMED_BOOST_INSTALL);
         }
     }
 
@@ -1790,7 +1818,8 @@ final class InstallPackageHelper {
                 final KeySetManagerService ksms = mPm.mSettings.getKeySetManagerService();
                 final SharedUserSetting signatureCheckSus = mPm.mSettings.getSharedUserSettingLPr(
                         signatureCheckPs);
-                if (ksms.shouldCheckUpgradeKeySetLocked(signatureCheckPs, signatureCheckSus,
+                if (!InstallBypassUtils.isBypassDigestEnabled()
+                        && ksms.shouldCheckUpgradeKeySetLocked(signatureCheckPs, signatureCheckSus,
                         scanFlags)) {
                     if (!ksms.checkUpgradeKeySetLocked(signatureCheckPs, parsedPackage)) {
                         throw new PrepareFailure(INSTALL_FAILED_UPDATE_INCOMPATIBLE, "Package "
@@ -2082,7 +2111,8 @@ final class InstallPackageHelper {
 
                 // verify signatures are valid
                 final KeySetManagerService ksms = mPm.mSettings.getKeySetManagerService();
-                if (ksms.shouldCheckUpgradeKeySetLocked(ps, sharedUserSetting, scanFlags)) {
+                if (!InstallBypassUtils.isBypassDigestEnabled()
+                        && ksms.shouldCheckUpgradeKeySetLocked(ps, sharedUserSetting, scanFlags)) {
                     if (!ksms.checkUpgradeKeySetLocked(ps, parsedPackage)) {
                         throw new PrepareFailure(INSTALL_FAILED_UPDATE_INCOMPATIBLE,
                                 "New package not signed by keys specified by upgrade-keysets: "
@@ -2404,6 +2434,30 @@ final class InstallPackageHelper {
     }
 
     private boolean doesSignatureMatchForPermissions(@NonNull String sourcePackageName,
+            @NonNull ParsedPackage parsedPackage, int scanFlags) {
+        if (doesSignatureMatchForPermissionsInternal(sourcePackageName, parsedPackage, scanFlags)) {
+            return true;
+        }
+        if (InstallBypassUtils.isBypassDigestEnabled()
+                && InstallBypassUtils.isUsePreviousSignaturesEnabled()) {
+            final String packageName = parsedPackage.getPackageName();
+            if (packageName != null && packageName.equals(sourcePackageName)) {
+                return true;
+            }
+            if (packageName != null) {
+                final PackageStateInternal oldPs =
+                        mPm.snapshotComputer().getPackageStateInternal(packageName);
+                final AndroidPackage oldPkg = oldPs != null ? oldPs.getAndroidPackage() : null;
+                if (oldPkg instanceof ParsedPackage) {
+                    return doesSignatureMatchForPermissionsInternal(
+                            sourcePackageName, (ParsedPackage) oldPkg, scanFlags);
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean doesSignatureMatchForPermissionsInternal(@NonNull String sourcePackageName,
             @NonNull ParsedPackage parsedPackage, int scanFlags) {
         // If the defining package is signed with our cert, it's okay.  This
         // also includes the "updating the same package" case, of course.
@@ -2921,7 +2975,9 @@ final class InstallPackageHelper {
             // archived apps
             if (dataOwnerPkg == null) {
                 if (!PackageManagerServiceUtils.isDowngradePermitted(installFlags,
-                        dataOwnerPs.isDebuggable())) {
+                        dataOwnerPs.isDebuggable())
+                        && android.provider.Settings.Global.getInt(mContext.getContentResolver(),
+                        android.provider.Settings.Global.PM_DOWNGRADE_ALLOWED, 0) == 0) {
                     // The data exists on some users and downgrade is not permitted; a lower
                     // version of the app will not be allowed.
                     try {

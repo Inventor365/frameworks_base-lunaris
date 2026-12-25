@@ -38,6 +38,7 @@ import com.android.systemui.qs.panels.shared.model.LunarisQsBluetoothTileStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsGradientSettings
 import com.android.systemui.qs.panels.shared.model.LunarisQsTileBackgroundGradientSettings
 import com.android.systemui.qs.panels.shared.model.LunarisQsMediaStyle
+import com.android.systemui.qs.panels.shared.model.LunarisQsMediaWideStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsNotificationMediaStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsPhotoFrame
 import com.android.systemui.qs.panels.shared.model.LunarisQsWidget
@@ -544,11 +545,11 @@ constructor(
             .distinctUntilChanged()
             .stateIn(applicationScope, SharingStarted.Eagerly, LunarisQsMediaStyle.ARTWORK)
 
-    val mediaWideStyle: StateFlow<LunarisQsMediaStyle> =
-        intSetting(MEDIA_WIDE_STYLE, LunarisQsMediaStyle.ARTWORK.settingValue)
-            .map(LunarisQsMediaStyle::fromSetting)
+    val mediaWideStyle: StateFlow<LunarisQsMediaWideStyle> =
+        intSetting(MEDIA_WIDE_STYLE, LunarisQsMediaWideStyle.ARTWORK.settingValue)
+            .map(LunarisQsMediaWideStyle::fromSetting)
             .distinctUntilChanged()
-            .stateIn(applicationScope, SharingStarted.Eagerly, LunarisQsMediaStyle.ARTWORK)
+            .stateIn(applicationScope, SharingStarted.Eagerly, LunarisQsMediaWideStyle.ARTWORK)
 
     val mediaMotionArt: StateFlow<Boolean> = boolSetting(MEDIA_MOTION_ART, false)
 
@@ -923,7 +924,8 @@ constructor(
 
     fun setMediaStyle(style: LunarisQsMediaStyle) = putInt(MEDIA_STYLE, style.settingValue)
 
-    fun setMediaWideStyle(style: LunarisQsMediaStyle) = putInt(MEDIA_WIDE_STYLE, style.settingValue)
+    fun setMediaWideStyle(style: LunarisQsMediaWideStyle) =
+        putInt(MEDIA_WIDE_STYLE, style.settingValue)
 
     fun setMediaMotionArt(enabled: Boolean) = putInt(MEDIA_MOTION_ART, enabled.toSetting())
 

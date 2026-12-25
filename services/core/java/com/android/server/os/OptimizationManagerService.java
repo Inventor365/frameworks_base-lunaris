@@ -40,12 +40,16 @@ public final class OptimizationManagerService extends SystemService {
     private long nextToolId;
     private OptimizationTools tools;
     private PerAppDexoptController perAppDexopt;
+    private DiagnosticsCollector diagnostics;
+    private ProcessTracker processTracker;
 
     public OptimizationManagerService(Context context) { super(context); }
     @Override public void onStart() {
         actions = new OptimizationActions(getContext());
         tools = new OptimizationTools(getContext());
         perAppDexopt = new PerAppDexoptController(getContext(), lock);
+        diagnostics = new DiagnosticsCollector(getContext());
+        processTracker = new ProcessTracker(getContext());
         thread.start(); worker = new Handler(thread.getLooper());
         snapshot.putString("status", "idle");
         for (String kind : OptimizationTools.KINDS) {
@@ -234,6 +238,23 @@ public final class OptimizationManagerService extends SystemService {
         }
         @Override public void unregisterCallback(IOptimizationCallback callback) {
             enforcePermission(); if (callback != null) callbacks.unregister(callback);
+        }
+        @Override public Bundle getDiagnostics(String section) {
+            enforcePermission();
+            if (section == null) throw new IllegalArgumentException("Unknown diagnostics section");
+            long token = Binder.clearCallingIdentity();
+            try {
+                return switch (section) {
+                    case "overview", "processor", "memory", "thermal", "storage" -> diagnostics.system(section);
+                    case "system_server" -> diagnostics.systemServer();
+                    case "tracking" -> processTracker.snapshot();
+                    default -> throw new IllegalArgumentException("Unknown diagnostics section");
+                };
+            } finally { Binder.restoreCallingIdentity(token); }
+        }
+        @Override public void setProcessTracking(boolean enabled) {
+            enforcePermission();
+            processTracker.setEnabled(enabled);
         }
     };
     private void executeTool(String kind, List<String> packages) {

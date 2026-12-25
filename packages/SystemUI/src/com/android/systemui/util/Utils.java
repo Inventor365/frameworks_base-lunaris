@@ -126,10 +126,13 @@ public class Utils {
      */
     @Deprecated
     public static int getStatusBarHeaderHeightKeyguard(Context context) {
-        final int statusBarHeight = SystemBarUtils.getStatusBarHeight(context);
-        final DisplayCutout cutout = context.getDisplay().getCutout();
+        return getStatusBarHeaderHeightKeyguard(context.getResources(), context.getDisplay().getCutout());
+    }
+
+    public static int getStatusBarHeaderHeightKeyguard(Resources resources, DisplayCutout cutout) {
+        final int statusBarHeight = SystemBarUtils.getStatusBarHeight(resources, cutout);
         final int waterfallInsetTop = cutout == null ? 0 : cutout.getWaterfallInsets().top;
-        final int statusBarHeaderHeightKeyguard = context.getResources()
+        final int statusBarHeaderHeightKeyguard = resources
                 .getDimensionPixelSize(R.dimen.status_bar_header_height_keyguard);
         return Math.max(statusBarHeight, statusBarHeaderHeightKeyguard + waterfallInsetTop);
     }

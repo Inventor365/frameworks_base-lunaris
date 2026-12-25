@@ -1355,7 +1355,9 @@ public final class NotificationPanelViewController implements
 
     @Override
     public void animateCollapseQs(boolean fullyCollapse) {
-        if (mSplitShadeEnabled) {
+        // Separate QS has no notification shade underneath to collapse into.
+        if (mSplitShadeEnabled || (!fullyCollapse && mBarState == SHADE
+                && mQsController.isMistSeparateShade())) {
             collapse(true, false, 1.0f);
         } else {
             mQsController.animateCloseQs(fullyCollapse);

@@ -47,6 +47,11 @@ interface KeyguardRepositoryModule {
     @Binds
     fun lightRevealScrimRepository(impl: LightRevealScrimRepositoryImpl): LightRevealScrimRepository
 
+    @Binds
+    fun liquidGlassRevealRepository(
+        impl: LiquidGlassRevealRepositoryImpl
+    ): LiquidGlassRevealRepository
+
     @Binds fun devicePostureRepository(impl: DevicePostureRepositoryImpl): DevicePostureRepository
 
     @Binds

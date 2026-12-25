@@ -16,11 +16,16 @@ internal class EdgeSweep {
     private var hasVisibleOutput = false
 
     init {
+        shader.setFloatUniform("uColor", 1f, 1f, 1f)
         shader.setFloatUniform("uGlowCurve", GLOW_CURVE, GLOW_CURVE_MIX)
         shader.setFloatUniform("uGlowSpread", GLOW_SPREAD)
         shader.setFloatUniform("uGlowBands", GLOW_BAND, GLOW_BAND * 2f, GLOW_BAND, GLOW_BAND * 2f)
         shader.setFloatUniform("uLineCurve", LINE_CURVE, LINE_CURVE_MIX)
         shader.setFloatUniform("uLineSpread", LINE_SPREAD)
+    }
+
+    fun setColor(red: Float, green: Float, blue: Float) {
+        shader.setFloatUniform("uColor", red, green, blue)
     }
 
     fun setProgress(progress: Float, alpha: Float = 1f) {
@@ -113,6 +118,7 @@ internal class EdgeSweep {
             uniform float2 uSize;
             uniform float uRadius;
             uniform float uTurn;
+            uniform float3 uColor;
             uniform float4 uGlowBands;
             uniform float4 uGlowSpread;
             uniform float2 uGlowAlpha;
@@ -152,7 +158,7 @@ internal class EdgeSweep {
                     lineA = clamp(uLineAlpha.x * ll.x + uLineAlpha.y * ll.y, 0.0, 1.0) * shape;
                 }
                 float outA = lineA + glowA * (1.0 - lineA);
-                return half4(outA, outA, outA, outA);
+                return half4(uColor * outA, outA);
             }
             """
                 .trimIndent()

@@ -6597,6 +6597,7 @@ final class ActivityRecord extends WindowToken {
 
     /** Called when the windows associated app window container are drawn. */
     private void onWindowsDrawn() {
+        mAtmService.endColdLaunchBoost(this);
         final TransitionInfoSnapshot info = mTaskSupervisor
                 .getActivityMetricsLogger().notifyWindowsDrawn(this);
         final boolean validInfo = info != null;

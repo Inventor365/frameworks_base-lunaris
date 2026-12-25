@@ -89,7 +89,8 @@ constructor(
     val isKeyguardColorOsActive: StateFlow<Boolean> = colorOsController.isModeActive
     val isKeyguardColorOsRevealed: StateFlow<Boolean> = colorOsController.isRevealed
     val totalNotificationCount: StateFlow<Int> =
-        activeNotificationsInteractor.allNotificationsCount
+        activeNotificationsInteractor.allRepresentativeNotifications
+            .map { notifs -> notifs.values.count { !it.isGroupSummary } }
             .distinctUntilChanged()
             .stateIn(applicationScope, SharingStarted.Eagerly, 0)
     val isMediaEventTypeEnabled: StateFlow<Boolean> =

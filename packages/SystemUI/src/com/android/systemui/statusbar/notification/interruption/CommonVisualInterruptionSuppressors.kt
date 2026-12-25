@@ -148,7 +148,9 @@ class PeekPackageSnoozedSuppressor(private val headsUpManager: HeadsUpManager) :
             entry.sbn.notification.fullScreenIntent != null -> false
 
             // Otherwise, check if the package is snoozed.
-            else -> headsUpManager.isSnoozed(entry.sbn.packageName)
+            else ->
+                headsUpManager.isSnoozed(entry.sbn.packageName) &&
+                    !headsUpManager.isSnoozeBypassed(entry)
         }
 }
 

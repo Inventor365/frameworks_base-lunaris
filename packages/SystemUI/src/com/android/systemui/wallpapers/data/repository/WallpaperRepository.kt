@@ -130,6 +130,7 @@ constructor(
                     .observerFlow(
                         UserHandle.USER_ALL,
                         Settings.Secure.DOZE_ALWAYS_ON_WALLPAPER_ENABLED,
+                        Settings.Secure.DOZE_WALLPAPER_LIQUID_GLASS_ENABLED,
                     )
                     .onStart { emit(Unit) },
                 configurationInteractor.onAnyConfigurationChange,
@@ -140,7 +141,13 @@ constructor(
                         0,
                         user.userInfo.id,
                     ) == 1
-                wallpaperEnabled && configEnabled() && ambientAod()
+                val liquidGlassEnabled =
+                    secureSettings.getIntForUser(
+                        Settings.Secure.DOZE_WALLPAPER_LIQUID_GLASS_ENABLED,
+                        0,
+                        user.userInfo.id,
+                    ) == 1
+                wallpaperEnabled && !liquidGlassEnabled && configEnabled() && ambientAod()
             }
             .distinctUntilChanged()
             .flowOn(bgDispatcher)

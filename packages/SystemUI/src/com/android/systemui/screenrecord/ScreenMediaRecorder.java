@@ -18,9 +18,7 @@ package com.android.systemui.screenrecord;
 
 import static android.content.Context.MEDIA_PROJECTION_SERVICE;
 
-import static com.android.systemui.screenrecord.ScreenRecordingAudioSource.INTERNAL;
-import static com.android.systemui.screenrecord.ScreenRecordingAudioSource.MIC;
-import static com.android.systemui.screenrecord.ScreenRecordingAudioSource.MIC_AND_INTERNAL;
+import static com.android.systemui.screenrecord.ScreenRecordingAudioSource.NONE;
 
 import android.annotation.Nullable;
 import android.app.ActivityManager;
@@ -48,6 +46,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.RemoteException;
 import android.os.ServiceManager;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -57,6 +56,7 @@ import android.view.Surface;
 
 import com.android.internal.R;
 import com.android.systemui.mediaprojection.MediaProjectionCaptureTarget;
+import com.android.systemui.screenrecord.data.model.ScreenRecordPauseState;
 
 import java.io.Closeable;
 import java.io.File;
@@ -72,17 +72,16 @@ import java.util.List;
  * Recording screen and mic/internal audio
  */
 public class ScreenMediaRecorder extends MediaProjection.Callback {
-    private static final int TOTAL_NUM_TRACKS = 1;
     private static final int VIDEO_FRAME_RATE = 30;
     private static final int VIDEO_FRAME_RATE_TO_RESOLUTION_RATIO = 6;
     private static final int LOW_VIDEO_FRAME_RATE_TO_RESOLUTION_RATIO = 2;
     private static final int LOW_VIDEO_FRAME_RATE = 25;
-    private static final int AUDIO_BIT_RATE = 196000;
-    private static final int AUDIO_SAMPLE_RATE = 44100;
     private static final int MAX_DURATION_MS = 60 * 60 * 1000;
     private static final long MAX_FILESIZE_BYTES = 5000000000L;
     private static final long MAX_FILESIZE_BYTES_LONGER = 16106100000L; // 15 GiB
     private static final String TAG = "ScreenMediaRecorder";
+
+    public static final long MAX_PAUSE_DURATION_MS = 10 * 60 * 1000;
 
     private File mTempVideoFile;
     private File mTempAudioFile;
@@ -94,6 +93,8 @@ public class ScreenMediaRecorder extends MediaProjection.Callback {
     private ScreenInternalAudioRecorder mAudio;
     private ScreenRecordingAudioSource mAudioSource;
     private Long mStartTimeMillis = 0L;
+    private long mStartElapsedMs;
+    private ScreenRecordPauseState mPauseState = new ScreenRecordPauseState();
     private final MediaProjectionCaptureTarget mCaptureRegion;
     private final Handler mHandler;
     private final int mDisplayId;
@@ -210,10 +211,6 @@ public class ScreenMediaRecorder extends MediaProjection.Callback {
         // Set up media recorder
         mMediaRecorder = new MediaRecorder();
 
-        // Set up audio source
-        if (mAudioSource == MIC) {
-            mMediaRecorder.setAudioSource(MediaRecorder.AudioSource.DEFAULT);
-        }
         mMediaRecorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
 
         mMediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
@@ -275,14 +272,6 @@ public class ScreenMediaRecorder extends MediaProjection.Callback {
         mMediaRecorder.setMaxDuration(maxDurationMs);
         mMediaRecorder.setMaxFileSize(maxFilesize);
 
-        // Set up audio
-        if (mAudioSource == MIC) {
-            mMediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.HE_AAC);
-            mMediaRecorder.setAudioChannels(TOTAL_NUM_TRACKS);
-            mMediaRecorder.setAudioEncodingBitRate(AUDIO_BIT_RATE);
-            mMediaRecorder.setAudioSamplingRate(AUDIO_SAMPLE_RATE);
-        }
-
         mMediaRecorder.setOutputFile(mTempVideoFile);
         mMediaRecorder.prepare();
         // Create surface
@@ -306,12 +295,13 @@ public class ScreenMediaRecorder extends MediaProjection.Callback {
                         mHandler);
 
         mMediaRecorder.setOnInfoListener((mr, what, extra) -> mListener.onInfo(mr, what, extra));
-        if (mAudioSource == INTERNAL ||
-                mAudioSource == MIC_AND_INTERNAL) {
+        // Set up audio
+        if (mAudioSource != NONE) {
             mTempAudioFile = File.createTempFile("temp", ".aac",
                     mContext.getCacheDir());
+            // Set up audio source
             mAudio = new ScreenInternalAudioRecorder(mTempAudioFile.getAbsolutePath(),
-                    mMediaProjection, mAudioSource == MIC_AND_INTERNAL);
+                    mMediaProjection, mAudioSource);
         }
 
     }
@@ -450,14 +440,61 @@ public class ScreenMediaRecorder extends MediaProjection.Callback {
         prepare();
         mMediaRecorder.start();
         mStartTimeMillis = System.currentTimeMillis();
+        mStartElapsedMs = SystemClock.elapsedRealtime();
         mListener.onStarted();
         recordInternalAudio();
+    }
+
+    public synchronized boolean pause() {
+        if (mMediaRecorder == null || mPauseState.isPaused()) {
+            return false;
+        }
+        mMediaRecorder.pause();
+        if (mAudio != null) {
+            mAudio.pause();
+        }
+        mVirtualDisplay.setSurface(null);
+        mPauseState = mPauseState.pausedAt(SystemClock.elapsedRealtime());
+        Log.d(TAG, "pause recording");
+        return true;
+    }
+
+    public synchronized boolean resume() {
+        if (mMediaRecorder == null || !mPauseState.isPaused()) {
+            return false;
+        }
+        mMediaRecorder.resume();
+        if (mAudio != null) {
+            mAudio.resume();
+        }
+        mVirtualDisplay.setSurface(mInputSurface);
+        mPauseState = mPauseState.resumedAt(SystemClock.elapsedRealtime());
+        Log.d(TAG, "resume recording");
+        return true;
+    }
+
+    public synchronized void setAudioMuted(boolean muted) {
+        if (mAudio != null) {
+            mAudio.setMuted(muted);
+        }
+    }
+
+    public synchronized boolean isAudioMuted() {
+        return mAudio != null && mAudio.isMuted();
+    }
+
+    public synchronized boolean isPaused() {
+        return mPauseState.isPaused();
+    }
+
+    public synchronized long getRecordedDurationMs() {
+        return mPauseState.activeTimeAt(SystemClock.elapsedRealtime()) - mStartElapsedMs;
     }
 
     /**
      * End screen recording, throws an exception if stopping recording failed
      */
-    public void end(@StopReason int stopReason) throws IOException {
+    public synchronized void end(@StopReason int stopReason) throws IOException {
         Closer closer = new Closer();
 
         // MediaRecorder might throw RuntimeException if stopped immediately after starting
@@ -494,14 +531,14 @@ public class ScreenMediaRecorder extends MediaProjection.Callback {
     }
 
     private void stopInternalAudioRecording() {
-        if (mAudioSource == INTERNAL || mAudioSource == MIC_AND_INTERNAL) {
+        if (mAudioSource != NONE) {
             mAudio.end();
             mAudio = null;
         }
     }
 
     private  void recordInternalAudio() throws IllegalStateException {
-        if (mAudioSource == INTERNAL || mAudioSource == MIC_AND_INTERNAL) {
+        if (mAudioSource != NONE) {
             mAudio.start();
         }
     }
@@ -527,7 +564,7 @@ public class ScreenMediaRecorder extends MediaProjection.Callback {
         Uri itemUri = resolver.insert(collectionUri, values);
 
         Log.d(TAG, itemUri.toString());
-        if (mAudioSource == MIC_AND_INTERNAL || mAudioSource == INTERNAL) {
+        if (mAudioSource != NONE) {
             try {
                 Log.d(TAG, "muxing recording");
                 File file = File.createTempFile("temp", ".mp4",

@@ -17,6 +17,11 @@
 package com.android.systemui.statusbar.chips.screenrecord.domain.model
 
 import android.app.ActivityManager
+import com.android.systemui.screenrecord.data.model.ScreenRecordControlState
+import com.android.systemui.screenrecord.data.model.ScreenRecordPauseState
+import com.android.systemui.util.time.SystemClock
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 /** Represents the status of screen record needed to show a chip in the status bar. */
 sealed interface ScreenRecordChipModel {
@@ -37,5 +42,22 @@ sealed interface ScreenRecordChipModel {
     data class Recording(
         val hostPackage: String?,
         val recordedTask: ActivityManager.RunningTaskInfo?,
+        val pauseState: ScreenRecordPauseState = ScreenRecordPauseState(),
+        val controlState: ScreenRecordControlState = ScreenRecordControlState(),
     ) : ScreenRecordChipModel
+}
+
+fun Flow<ScreenRecordChipModel>.withRecordingStartTime(
+    clock: SystemClock
+): Flow<Pair<ScreenRecordChipModel, Long>> = flow {
+    var startMs: Long? = null
+    collect { state ->
+        startMs =
+            if (state is ScreenRecordChipModel.Recording) {
+                startMs ?: state.pauseState.activeTimeAt(clock.elapsedRealtime())
+            } else {
+                null
+            }
+        emit(state to (startMs ?: 0L))
+    }
 }

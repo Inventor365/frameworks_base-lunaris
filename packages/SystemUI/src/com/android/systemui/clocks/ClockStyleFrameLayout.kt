@@ -35,10 +35,11 @@ class ClockStyleFrameLayout @JvmOverloads constructor(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         val clock = getChildAt(0)?.takeIf { it.visibility != GONE } ?: return
+        val clockHeight = (clock as? ClockDesignView)?.layoutHeight ?: clock.measuredHeight
         setMeasuredDimension(
             measuredWidthAndState,
             resolveSizeAndState(
-                layoutHeightFor(clock.measuredWidth, clock.measuredHeight, clock is ClockDesignView),
+                layoutHeightFor(clock.measuredWidth, clockHeight, clock is ClockDesignView),
                 heightMeasureSpec,
                 measuredState shl MEASURED_HEIGHT_STATE_SHIFT,
             ),

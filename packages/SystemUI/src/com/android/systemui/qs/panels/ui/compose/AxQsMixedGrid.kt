@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.compose.animation.scene.ContentScope
 import com.android.settingslib.notification.modes.ZenMode
 import com.android.systemui.brightness.ui.viewmodel.BrightnessSliderViewModel
+import com.android.systemui.media.controls.shared.MediaSeekBarStyle
 import com.android.systemui.media.remedia.ui.viewmodel.MediaViewModel
 import com.android.systemui.qs.composefragment.viewmodel.QSFragmentComposeViewModel
 import com.android.systemui.qs.panels.shared.model.AxMediaSurface
@@ -65,6 +66,7 @@ import com.android.systemui.qs.panels.shared.model.AxQsLayout
 import com.android.systemui.qs.panels.shared.model.AxQsPanelMode
 import com.android.systemui.qs.panels.shared.model.AxQsSpan
 import com.android.systemui.qs.panels.shared.model.AxQsTileStacks
+import com.android.systemui.qs.panels.shared.model.LunarisQsNotificationMediaStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsSliderStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsTileFolderController
 import com.android.systemui.qs.panels.shared.model.shouldPlayQsContent
@@ -699,6 +701,18 @@ internal fun ContentScope.AxQsMixedGrid(
                                     axQsViewModel.showNotificationMedia &&
                                     mediaViewModel.hasVisibleSessions(AxMediaSurface.SEPARATE_QQS)
                             ) {
+                                val notificationMediaStyle = axQsViewModel.notificationMediaStyle
+                                val seekBarStyle =
+                                    if (
+                                        notificationMediaStyle ==
+                                            LunarisQsNotificationMediaStyle.COS
+                                    ) {
+                                        mediaViewModel.seekBarStyle
+                                            .collectAsStateWithLifecycle()
+                                            .value
+                                    } else {
+                                        MediaSeekBarStyle.DEFAULT
+                                    }
                                 if (!headerInOverlay) {
                                     Spacer(Modifier.layoutHeight(spacing))
                                 }
@@ -709,7 +723,8 @@ internal fun ContentScope.AxQsMixedGrid(
                                         )
                                         .layoutHeight(
                                             notificationMediaHeight(
-                                                axQsViewModel.notificationMediaStyle
+                                                notificationMediaStyle,
+                                                seekBarStyle,
                                             )
                                         )
                                         .onePlusQsRowOverScroll(elementMotion, 0)
@@ -858,7 +873,11 @@ private fun ContentScope.AxLiveTile(
         }
     }
     val deviceArtwork =
-        if (large && tile.spec.spec == "bt" && listening()) {
+        if (
+            tile.spec.spec == "bt" &&
+                (large || item.span == AxQsSpan.TileWideDefault) &&
+                listening()
+        ) {
             val artwork by axQsViewModel.bluetoothArtwork.collectAsStateWithLifecycle()
             artwork
         } else {

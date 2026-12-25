@@ -140,7 +140,14 @@ public class SystemSettings {
                 Settings.System.LOCKSCREEN_UNLOCK_ANIMATION,
                 Settings.System.LOCKSCREEN_UNLOCK_EFFECT_HFR,
                 Settings.System.LOCKSCREEN_WATER_RIPPLE_FULLSCREEN,
-                Settings.System.WIRELESS_CHARGING_RIPPLE_SHAPE
+                Settings.System.WIRELESS_CHARGING_RIPPLE_SHAPE,
+                Settings.System.MOTION_CUES_ENABLED,
+                Settings.System.MOTION_CUES_COLOR,
+                Settings.System.MOTION_CUES_OPACITY,
+                Settings.System.MOTION_CUES_SIZE,
+                Settings.System.MOTION_CUES_DENSITY,
+                Settings.System.MOTION_CUES_SENSITIVITY,
+                Settings.System.MOTION_CUES_STRENGTH
         ));
         settings.addAll(List.of("edge_aurora_profiles", "edge_aurora_lock_screen", "edge_aurora_wake",
                 "edge_aurora_brightness", "edge_aurora_timeout", "edge_aurora_clock",

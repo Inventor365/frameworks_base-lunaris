@@ -898,13 +898,11 @@ private fun KeyguardAudioRecordingPanel(event: IslandEvent.AudioRecording, inter
     LaunchedEffect(event.startTimeMs, event.state, event.pausedDurationMs) {
         if (event.state == RecordingState.RECORDING) {
             while (true) {
-                elapsedMs = (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
-                    .coerceAtLeast(0L)
+                elapsedMs = event.elapsedMs()
                 delay(1000)
             }
         } else {
-            elapsedMs = (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
-                .coerceAtLeast(0L)
+            elapsedMs = event.elapsedMs()
         }
     }
 
@@ -957,10 +955,7 @@ private fun KeyguardAudioRecordingPanel(event: IslandEvent.AudioRecording, inter
             horizontalArrangement = Arrangement.spacedBy(SpaceLg),
         ) {
             val classifiedActions = remember(event.actions, context) {
-                event.actions.map { action ->
-                    val pkg = action.action.actionIntent?.creatorPackage ?: context.packageName
-                    action to action.action.classify(context, pkg)
-                }
+                event.actions.map { it to it.classifyRecording(context) }
             }
             val pauseResume = classifiedActions.firstOrNull { (_, kind) ->
                 kind == NotificationActionType.PAUSE || kind == NotificationActionType.RESUME
@@ -978,21 +973,23 @@ private fun KeyguardAudioRecordingPanel(event: IslandEvent.AudioRecording, inter
                     onClick = { pauseResume.action.actionIntent?.sendWithBal(context) },
                 )
             }
-            ExpressivePillButton(
-                label = stringResource(R.string.ax_dynamic_bar_stop),
-                icon = Icons.Filled.Stop,
-                contentColor = colors.accent,
-                backgroundColor = colors.tonal,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    if (stop != null) {
-                        stop.action.actionIntent?.sendWithBal(context)
-                        interactor.collapseIsland()
-                    } else {
-                        interactor.dismissEvent(event)
-                    }
-                },
-            )
+            if (stop != null || event.state == RecordingState.SAVED) {
+                ExpressivePillButton(
+                    label = stringResource(R.string.ax_dynamic_bar_stop),
+                    icon = Icons.Filled.Stop,
+                    contentColor = colors.accent,
+                    backgroundColor = colors.tonal,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (stop != null) {
+                            stop.action.actionIntent?.sendWithBal(context)
+                            interactor.collapseIsland()
+                        } else {
+                            interactor.dismissEvent(event)
+                        }
+                    },
+                )
+            }
         }
     }
 }

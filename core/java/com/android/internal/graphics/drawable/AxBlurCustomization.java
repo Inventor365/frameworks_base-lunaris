@@ -5,6 +5,7 @@
 
 package com.android.internal.graphics.drawable;
 
+import android.app.ActivityThread;
 import android.content.ComponentCallbacks;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -42,11 +43,15 @@ public final class AxBlurCustomization {
     public static final String RIM_LIGHT_ANGLE_RANGE = "ax_blur_rim_light_angle_range";
     public static final String RIM_GLASS_EDGE_WIDTH = "ax_blur_rim_glass_edge_width";
     public static final String RIM_GLASS_EDGE_POW = "ax_blur_rim_glass_edge_pow";
+    public static final String RIM_LIQUID_REFRACTION = "ax_blur_rim_liquid_refraction";
+    public static final String RIM_LIQUID_BEVEL_WIDTH = "ax_blur_rim_liquid_bevel_width";
+    public static final String RIM_LIQUID_CHROMA = "ax_blur_rim_liquid_chroma";
     public static final int TINT_ACCENT = 0;
     public static final int TINT_SECONDARY = 1;
     public static final int TINT_CUSTOM = 2;
     public static final int RIM_STYLE_CLASSIC = 0;
     public static final int RIM_STYLE_DIRECTIONAL_GLASS = 1;
+    public static final int RIM_STYLE_LIQUID_GLASS = 2;
 
     public static final int DEFAULT_RIM_COLOR = 0xffffffff;
     public static final int DEFAULT_RIM_STRENGTH = 100;
@@ -66,6 +71,9 @@ public final class AxBlurCustomization {
     public static final int DEFAULT_RIM_LIGHT_ANGLE_RANGE = 70;
     public static final int DEFAULT_RIM_GLASS_EDGE_WIDTH_TENTHS = 80;
     public static final int DEFAULT_RIM_GLASS_EDGE_POW_TENTHS = 30;
+    public static final int DEFAULT_RIM_LIQUID_REFRACTION = 100;
+    public static final int DEFAULT_RIM_LIQUID_BEVEL_WIDTH_TENTHS = 180;
+    public static final int DEFAULT_RIM_LIQUID_CHROMA = 40;
 
     private static final String[] KEYS = {
             TINT_ENABLED, TINT_MODE, TINT_COLOR, TINT_ALPHA, RADIUS_ENABLED, RADIUS_DP,
@@ -74,10 +82,12 @@ public final class AxBlurCustomization {
             RIM_CORNER_WIDTH_SCALE, RIM_CORNER_ALPHA_SCALE, RIM_CORNER_TAPER_POWER,
             RIM_STYLE, RIM_LIGHT_ANGLE, RIM_LIGHT_INTENSITY, RIM_OPPOSITE_INTENSITY,
             RIM_LIGHT_ANGLE_RANGE, RIM_GLASS_EDGE_WIDTH, RIM_GLASS_EDGE_POW,
+            RIM_LIQUID_REFRACTION, RIM_LIQUID_BEVEL_WIDTH, RIM_LIQUID_CHROMA,
     };
     private static AxBlurCustomization sInstance;
 
     private final Context mContext;
+    private final boolean mCanObserveConfiguration;
     private final ContentResolver mResolver;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final ArraySet<Runnable> mListeners = new ArraySet<>();
@@ -104,8 +114,15 @@ public final class AxBlurCustomization {
     private float mDensity;
 
     private AxBlurCustomization(Context context) {
-        mContext = context.getApplicationContext() != null
-                ? context.getApplicationContext() : context;
+        // A package context, such as the one SystemUI renders another app's toast with, has no
+        // application context. Fall back to the process's application so the singleton does not
+        // hold on to that package's resources.
+        Context app = context.getApplicationContext();
+        if (app == null) app = ActivityThread.currentApplication();
+        mContext = app != null ? app : context;
+        // Context#registerComponentCallbacks forwards to the application context, which a bare
+        // package context does not have.
+        mCanObserveConfiguration = mContext.getApplicationContext() != null;
         mResolver = mContext.getContentResolver();
         mState = readState();
         mResolvedTint = mState.resolveTint(mContext, 0);
@@ -132,7 +149,9 @@ public final class AxBlurCustomization {
             for (String key : KEYS) {
                 mResolver.registerContentObserver(Settings.Global.getUriFor(key), false, mObserver);
             }
-            mContext.registerComponentCallbacks(mConfigurationListener);
+            if (mCanObserveConfiguration) {
+                mContext.registerComponentCallbacks(mConfigurationListener);
+            }
             mState = readState();
             mResolvedTint = mState.resolveTint(mContext, 0);
             mDensity = mContext.getResources().getDisplayMetrics().density;
@@ -150,7 +169,9 @@ public final class AxBlurCustomization {
         if (!mListeners.remove(listener) || !mListeners.isEmpty()) return;
         mObserving = false;
         mResolver.unregisterContentObserver(mObserver);
-        mContext.unregisterComponentCallbacks(mConfigurationListener);
+        if (mCanObserveConfiguration) {
+            mContext.unregisterComponentCallbacks(mConfigurationListener);
+        }
         mHandler.removeCallbacks(mRefresh);
     }
 
@@ -188,7 +209,7 @@ public final class AxBlurCustomization {
 
     private Rim readRim() {
         if (Settings.Global.getInt(mResolver, RIM_ENABLED, 0) == 0) return Rim.NONE;
-        final int style = Math.max(RIM_STYLE_CLASSIC, Math.min(RIM_STYLE_DIRECTIONAL_GLASS,
+        final int style = Math.max(RIM_STYLE_CLASSIC, Math.min(RIM_STYLE_LIQUID_GLASS,
                 Settings.Global.getInt(mResolver, RIM_STYLE, DEFAULT_RIM_STYLE)));
         final int rawAngle = Settings.Global.getInt(
                 mResolver, RIM_LIGHT_ANGLE, DEFAULT_RIM_LIGHT_ANGLE);
@@ -210,7 +231,10 @@ public final class AxBlurCustomization {
                 percentRange(RIM_OPPOSITE_INTENSITY, DEFAULT_RIM_OPPOSITE_INTENSITY, 0, 250),
                 percentRange(RIM_LIGHT_ANGLE_RANGE, DEFAULT_RIM_LIGHT_ANGLE_RANGE, 15, 100),
                 tenths(RIM_GLASS_EDGE_WIDTH, DEFAULT_RIM_GLASS_EDGE_WIDTH_TENTHS, 10, 240),
-                tenths(RIM_GLASS_EDGE_POW, DEFAULT_RIM_GLASS_EDGE_POW_TENTHS, 5, 80));
+                tenths(RIM_GLASS_EDGE_POW, DEFAULT_RIM_GLASS_EDGE_POW_TENTHS, 5, 80),
+                percentRange(RIM_LIQUID_REFRACTION, DEFAULT_RIM_LIQUID_REFRACTION, 0, 200),
+                tenths(RIM_LIQUID_BEVEL_WIDTH, DEFAULT_RIM_LIQUID_BEVEL_WIDTH_TENTHS, 20, 400),
+                percent(RIM_LIQUID_CHROMA, DEFAULT_RIM_LIQUID_CHROMA));
     }
 
     private float percent(String key, int fallback) {
@@ -238,7 +262,10 @@ public final class AxBlurCustomization {
                 DEFAULT_RIM_LIGHT_INTENSITY / 100f, DEFAULT_RIM_OPPOSITE_INTENSITY / 100f,
                 DEFAULT_RIM_LIGHT_ANGLE_RANGE / 100f,
                 DEFAULT_RIM_GLASS_EDGE_WIDTH_TENTHS / 10f,
-                DEFAULT_RIM_GLASS_EDGE_POW_TENTHS / 10f);
+                DEFAULT_RIM_GLASS_EDGE_POW_TENTHS / 10f,
+                DEFAULT_RIM_LIQUID_REFRACTION / 100f,
+                DEFAULT_RIM_LIQUID_BEVEL_WIDTH_TENTHS / 10f,
+                DEFAULT_RIM_LIQUID_CHROMA / 100f);
 
         public final boolean enabled;
         public final int color;
@@ -259,6 +286,9 @@ public final class AxBlurCustomization {
         public final float lightAngleRange;
         public final float glassEdgeWidthDp;
         public final float glassEdgePower;
+        public final float liquidRefraction;
+        public final float liquidBevelWidthDp;
+        public final float liquidChroma;
 
         public Rim(boolean enabled, int color, float strength, float topAlpha,
                 float bottomAlpha, float sideAlpha, float edgeWidthDp, float glowDepthDp,
@@ -270,7 +300,10 @@ public final class AxBlurCustomization {
                     DEFAULT_RIM_LIGHT_INTENSITY / 100f, DEFAULT_RIM_OPPOSITE_INTENSITY / 100f,
                     DEFAULT_RIM_LIGHT_ANGLE_RANGE / 100f,
                     DEFAULT_RIM_GLASS_EDGE_WIDTH_TENTHS / 10f,
-                    DEFAULT_RIM_GLASS_EDGE_POW_TENTHS / 10f);
+                    DEFAULT_RIM_GLASS_EDGE_POW_TENTHS / 10f,
+                    DEFAULT_RIM_LIQUID_REFRACTION / 100f,
+                    DEFAULT_RIM_LIQUID_BEVEL_WIDTH_TENTHS / 10f,
+                    DEFAULT_RIM_LIQUID_CHROMA / 100f);
         }
 
         public Rim(boolean enabled, int color, float strength, float topAlpha,
@@ -279,6 +312,22 @@ public final class AxBlurCustomization {
                 float cornerTaperPower, int style, float lightAngleDeg, float lightIntensity,
                 float oppositeLightIntensity, float lightAngleRange, float glassEdgeWidthDp,
                 float glassEdgePower) {
+            this(enabled, color, strength, topAlpha, bottomAlpha, sideAlpha, edgeWidthDp,
+                    glowDepthDp, glowAlpha, cornerWidthScale, cornerAlphaScale, cornerTaperPower,
+                    style, lightAngleDeg, lightIntensity, oppositeLightIntensity, lightAngleRange,
+                    glassEdgeWidthDp, glassEdgePower,
+                    DEFAULT_RIM_LIQUID_REFRACTION / 100f,
+                    DEFAULT_RIM_LIQUID_BEVEL_WIDTH_TENTHS / 10f,
+                    DEFAULT_RIM_LIQUID_CHROMA / 100f);
+        }
+
+        public Rim(boolean enabled, int color, float strength, float topAlpha,
+                float bottomAlpha, float sideAlpha, float edgeWidthDp, float glowDepthDp,
+                float glowAlpha, float cornerWidthScale, float cornerAlphaScale,
+                float cornerTaperPower, int style, float lightAngleDeg, float lightIntensity,
+                float oppositeLightIntensity, float lightAngleRange, float glassEdgeWidthDp,
+                float glassEdgePower, float liquidRefraction, float liquidBevelWidthDp,
+                float liquidChroma) {
             this.enabled = enabled;
             this.color = color;
             this.strength = strength;
@@ -298,6 +347,35 @@ public final class AxBlurCustomization {
             this.lightAngleRange = lightAngleRange;
             this.glassEdgeWidthDp = glassEdgeWidthDp;
             this.glassEdgePower = glassEdgePower;
+            this.liquidRefraction = liquidRefraction;
+            this.liquidBevelWidthDp = liquidBevelWidthDp;
+            this.liquidChroma = liquidChroma;
+        }
+
+        public boolean isLiquidGlass() {
+            return enabled && style == RIM_STYLE_LIQUID_GLASS
+                    && liquidRefraction > 0f && liquidBevelWidthDp > 0f;
+        }
+
+        public float resolveLiquidRefractionPx(float density) {
+            return isLiquidGlass() && Float.isFinite(density) && density > 0f
+                    ? liquidBevelWidthDp * density * liquidRefraction * 2f
+                    : 0f;
+        }
+
+        public float resolveLiquidBevelWidthPx(float density) {
+            return isLiquidGlass() && Float.isFinite(density) && density > 0f
+                    ? Math.max(2f, liquidBevelWidthDp * density)
+                    : 0f;
+        }
+
+        public float resolveLiquidChroma() {
+            return isLiquidGlass() ? liquidChroma : 0f;
+        }
+
+        public float resolveLiquidEdgePower() {
+            return isLiquidGlass()
+                    ? Math.max(1f, Math.min(6f, glassEdgePower * 2f / 3f)) : 0f;
         }
 
         public boolean matches(Rim other) {
@@ -314,7 +392,10 @@ public final class AxBlurCustomization {
                     && oppositeLightIntensity == other.oppositeLightIntensity
                     && lightAngleRange == other.lightAngleRange
                     && glassEdgeWidthDp == other.glassEdgeWidthDp
-                    && glassEdgePower == other.glassEdgePower;
+                    && glassEdgePower == other.glassEdgePower
+                    && liquidRefraction == other.liquidRefraction
+                    && liquidBevelWidthDp == other.liquidBevelWidthDp
+                    && liquidChroma == other.liquidChroma;
         }
     }
 

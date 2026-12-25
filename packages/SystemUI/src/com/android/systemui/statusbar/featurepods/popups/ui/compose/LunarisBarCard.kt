@@ -141,21 +141,6 @@ internal fun LunarisBarCardHeader(
     }
 }
 
-@Composable
-internal fun LunarisBarCardValue(value: String, modifier: Modifier = Modifier) {
-    val colors = LocalLunarisBarColors.current
-    Text(
-        value,
-        modifier.fillMaxWidth()
-            .clip(LunarisBarSquircle(24.dp))
-            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
-        color = colors.content,
-        fontWeight = FontWeight.Medium,
-    )
-}
-
 internal fun lunarisBarUtilityGlyph(type: String): ImageVector = when (type) {
     "clock" -> Icons.Default.Schedule
     "timer" -> Icons.Default.Timer

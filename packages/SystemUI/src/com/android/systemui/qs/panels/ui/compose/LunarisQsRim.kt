@@ -85,13 +85,18 @@ internal fun Modifier.lunarisQsRim(
     fluidFillPath: ComposePath? = null,
 ): Modifier {
     if (!settings.enabled || settings[Option.INTENSITY] == 0) return this
+    val hasGap = horizontalGap != null
     val painter = remember(settings, rotationOffset) { LunarisQsRimPainter(settings, rotationOffset) }
     val startPainter =
-        remember(settings, rotationOffset) { LunarisQsRimPainter(settings, rotationOffset) }
+        remember(settings, rotationOffset, hasGap) {
+            if (hasGap) LunarisQsRimPainter(settings, rotationOffset) else null
+        }
     val endPainter =
-        remember(settings, rotationOffset) { LunarisQsRimPainter(settings, rotationOffset) }
+        remember(settings, rotationOffset, hasGap) {
+            if (hasGap) LunarisQsRimPainter(settings, rotationOffset) else null
+        }
     val radii = remember { FloatArray(8) }
-    val segmentRadii = remember { FloatArray(8) }
+    val segmentRadii = remember(hasGap) { if (hasGap) FloatArray(8) else null }
     return drawWithContent {
         drawContent()
         val height =
@@ -113,7 +118,7 @@ internal fun Modifier.lunarisQsRim(
             radii.fill(0f)
         }
         val gap = horizontalGap?.invoke(this)
-        if (gap == null) {
+        if (gap == null || startPainter == null || endPainter == null || segmentRadii == null) {
             painter.drawInScope(this, top, height, radii, alpha)
         } else {
             val endRadius = radii[0]

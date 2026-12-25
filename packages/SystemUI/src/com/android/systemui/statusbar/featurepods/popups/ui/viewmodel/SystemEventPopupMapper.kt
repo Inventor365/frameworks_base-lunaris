@@ -2,15 +2,20 @@ package com.android.systemui.statusbar.featurepods.popups.ui.viewmodel
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.app.Person
 import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import android.hardware.biometrics.BiometricSourceType
 import android.media.AudioManager
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Bundle
 import android.os.UserHandle
+import android.provider.ContactsContract
+import android.provider.Telephony
 import android.service.notification.StatusBarNotification
 import com.android.settingslib.fuelgauge.BatteryStatus
 import com.android.systemui.ActivityIntentHelper
@@ -18,7 +23,9 @@ import com.android.systemui.common.shared.model.ContentDescription
 import com.android.systemui.common.shared.model.Icon
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.islandevents.model.IslandEvent
+import com.android.systemui.islandevents.model.LiveActivityInfo
 import com.android.systemui.islandevents.shared.CallNotificationInfo
+import com.android.systemui.islandevents.shared.LiveActivityType
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.res.R
 import com.android.systemui.statusbar.NotificationLockscreenUserManager
@@ -35,7 +42,9 @@ import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipId
 import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipModel
 import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupContentModel
 import com.android.systemui.statusbar.featurepods.popups.ui.model.NotificationReplyModel
+import com.android.systemui.statusbar.featurepods.popups.ui.model.RecentAppModel
 import com.android.systemui.statusbar.featurepods.popups.ui.model.SystemEventKind
+import com.android.systemui.statusbar.featurepods.popups.ui.model.labelRes
 import com.android.systemui.statusbar.policy.KeyguardStateController
 import javax.inject.Inject
 
@@ -164,9 +173,13 @@ constructor(
         event: IslandEvent,
         disconnect: (String) -> Unit,
         setRinger: (Int) -> Unit,
+        turnOffDnd: () -> Unit,
+        switchToApp: (Int) -> Unit,
+        closeApp: (Int) -> Unit,
         notificationCount: Int = 1,
         chargingDetails: List<ChargingDetailModel> = emptyList(),
     ): PopupChipModel.Shown? {
+        val live = (event as? IslandEvent.PromotedOngoing)?.live
         val ongoing =
             (event as? IslandEvent.PromotedOngoing)?.let {
                 ongoingActivityContent(
@@ -176,8 +189,6 @@ constructor(
                     appName = it.appName,
                     progress = it.progress.takeIf { progress -> progress >= 0f },
                     indeterminate = it.isIndeterminate,
-                    navigation =
-                        it.sbn.notification.category == android.app.Notification.CATEGORY_NAVIGATION,
                 )
             }
         val kind =
@@ -188,12 +199,14 @@ constructor(
                 is IslandEvent.Hotspot -> SystemEventKind.Hotspot
                 is IslandEvent.Vpn -> SystemEventKind.Vpn
                 is IslandEvent.RingerMode -> SystemEventKind.Ringer
+                is IslandEvent.DoNotDisturb -> SystemEventKind.Dnd
                 is IslandEvent.Call -> SystemEventKind.Call
                 is IslandEvent.Notification -> SystemEventKind.Notification
                 is IslandEvent.PromotedOngoing -> SystemEventKind.Ongoing
                 is IslandEvent.Timer -> SystemEventKind.Timer
                 is IslandEvent.AudioRecording -> SystemEventKind.Recording
                 is IslandEvent.NowPlaying -> SystemEventKind.NowPlaying
+                is IslandEvent.AppSwitch -> SystemEventKind.RecentApps
                 else -> return null
             }
         var prominentText: String? = null
@@ -209,6 +222,16 @@ constructor(
         var timerEndTimeMs: Long? = null
         var timerPaused = false
         var indeterminate = false
+        var callPhoneNumber: String? = null
+        var callContactUri: String? = null
+        var callHasRealPhoto = false
+        var callHasCallerImage = false
+        var callRecordingActive = false
+        var callAudioRoute: Int? = null
+        var callAudioMuted: Boolean? = null
+        val isFingerprintUnlock =
+            event is IslandEvent.BiometricUnlock &&
+                event.sourceType == BiometricSourceType.FINGERPRINT.ordinal
         val actions = mutableListOf<PopupActionModel>()
         fun send(intent: PendingIntent?, authenticationRequired: Boolean = false): (() -> Unit)? =
             intent.toSendAction(context, activityStarter, authenticationRequired)
@@ -216,7 +239,14 @@ constructor(
         fun notificationActions(items: List<IslandEvent.NotificationAction>) {
             items.forEach { item ->
                 send(item.action.actionIntent, item.action.isAuthenticationRequired)?.let {
-                    actions += PopupActionModel(item.label.toString(), it)
+                    val role =
+                        when (item.recordingControl) {
+                            IslandEvent.RecordingControl.PAUSE -> PopupActionRole.PauseRecording
+                            IslandEvent.RecordingControl.RESUME -> PopupActionRole.ResumeRecording
+                            IslandEvent.RecordingControl.STOP -> PopupActionRole.StopRecording
+                            null -> PopupActionRole.Default
+                        }
+                    actions += PopupActionModel(item.label.toString(), it, role = role)
                 }
             }
         }
@@ -271,7 +301,9 @@ constructor(
                             .joinToString(" · ")
                 }
                 is IslandEvent.BiometricUnlock -> {
-                    iconRes = R.drawable.dynamic_island_unlock
+                    iconRes =
+                        if (isFingerprintUnlock) R.drawable.dynamic_island_fingerprint
+                        else R.drawable.dynamic_island_unlock
                     context.getString(R.string.dynamic_island_event_unlocked) to event.sourceName
                 }
                 is IslandEvent.Bluetooth -> {
@@ -381,13 +413,29 @@ constructor(
                         }
                     ) to ""
                 }
+                is IslandEvent.DoNotDisturb -> {
+                    iconRes = R.drawable.dynamic_island_dnd
+                    actions +=
+                        PopupActionModel(
+                            context.getString(R.string.lunaris_bar_dnd_turn_off),
+                            turnOffDnd,
+                        )
+                    context.getString(R.string.quick_settings_dnd_label) to
+                        context.getString(R.string.lunaris_bar_on)
+                }
                 is IslandEvent.Call -> {
+                    val extras = event.sbn.notification.extras
+                    val loadedAppIcon = loadAppIcon(event.sbn)
                     appIcon =
-                        loadAppIcon(event.sbn)
+                        loadedAppIcon
                             ?: event.appIcon?.let {
                                 Icon.Loaded(it, ContentDescription.Loaded(event.sbn.packageName))
                             }
+                    appName =
+                        (loadedAppIcon?.contentDescription as? ContentDescription.Loaded)
+                            ?.description
                     icon = event.callerPhoto ?: event.appIcon
+                    callHasCallerImage = event.callerPhoto != null
                     iconRes = android.R.drawable.sym_action_call
                     prominentText =
                         context.getString(
@@ -399,6 +447,50 @@ constructor(
                                 else -> R.string.dynamic_island_event_call
                             }
                         )
+                    val people = buildList {
+                        runCatching {
+                            extras
+                                ?.getParcelableArrayList(
+                                    Notification.EXTRA_PEOPLE_LIST,
+                                    Person::class.java,
+                                )
+                                ?.let(::addAll)
+                        }
+                        runCatching {
+                            extras
+                                ?.getParcelable(Notification.EXTRA_CALL_PERSON, Person::class.java)
+                                ?.let(::add)
+                        }
+                    }
+                    callContactUri =
+                        extras?.getString(EXTRA_CALL_CONTACT_URI)?.takeIf { it.isNotBlank() }
+                            ?: people
+                                .firstNotNullOfOrNull { person ->
+                                    person.uri?.takeIf { it.startsWith("content:") }
+                                }
+                    callPhoneNumber =
+                        extras?.getString(EXTRA_CALL_NUMBER)?.takeIf { it.isNotBlank() }
+                            ?: people
+                                .firstNotNullOfOrNull { person ->
+                                    person.uri
+                                        ?.takeIf { it.startsWith("tel:", ignoreCase = true) }
+                                        ?.let { Uri.parse(it).schemeSpecificPart }
+                                        ?.takeIf { it.isNotBlank() }
+                                }
+                            ?: extractDialablePhoneNumber(event.number)
+                            ?: extractDialablePhoneNumber(event.callerName)
+                    callHasRealPhoto = extras?.getBoolean(EXTRA_CALL_HAS_REAL_PHOTO, false) == true
+                    callRecordingActive =
+                        extras?.getBoolean(EXTRA_CALL_RECORDING_ACTIVE, false) == true
+                    callAudioRoute =
+                        if (extras?.containsKey(EXTRA_CALL_AUDIO_ROUTE) == true)
+                            extras.getInt(EXTRA_CALL_AUDIO_ROUTE)
+                        else null
+                    callAudioMuted =
+                        if (extras?.containsKey(EXTRA_CALL_AUDIO_MUTED) == true)
+                            extras.getBoolean(EXTRA_CALL_AUDIO_MUTED)
+                        else null
+
                     val callInfo = CallNotificationInfo.from(event.sbn)
                     val answerIntent = callInfo?.answerIntent
                     val declineIntent = callInfo?.declineIntent
@@ -436,10 +528,82 @@ constructor(
                                         "end call",
                                         "end",
                                     ) -> PopupActionRole.EndCall
+                                    label.contains("speaker", ignoreCase = true) ->
+                                        PopupActionRole.CallSpeaker
+                                    label.contains("mute", ignoreCase = true) ->
+                                        PopupActionRole.CallMute
+                                    label.contains("record", ignoreCase = true) ->
+                                        PopupActionRole.CallRecord
                                     else -> PopupActionRole.Default
                                 }
-                            actions += PopupActionModel(item.label.toString(), onClick, role = role)
+                            actions +=
+                                PopupActionModel(
+                                    item.label.toString(),
+                                    onClick,
+                                    emphasized =
+                                        role == PopupActionRole.CallRecord && callRecordingActive,
+                                    role = role,
+                                )
                         }
+                    }
+                    val dialerSpeakerIntent =
+                        runCatching {
+                            extras?.getParcelable(
+                                EXTRA_CALL_SPEAKER_INTENT,
+                                PendingIntent::class.java,
+                            )
+                        }
+                            .getOrNull()
+                    if (dialerSpeakerIntent != null) {
+                        send(dialerSpeakerIntent)?.let { onClick ->
+                            actions.removeAll { it.role == PopupActionRole.CallSpeaker }
+                            actions +=
+                                PopupActionModel(
+                                    context.getString(R.string.lunaris_bar_speaker),
+                                    onClick,
+                                    role = PopupActionRole.CallSpeaker,
+                                )
+                        }
+                    }
+                    val dialerRecordIntent =
+                        runCatching {
+                            extras?.getParcelable(
+                                EXTRA_CALL_RECORD_INTENT,
+                                PendingIntent::class.java,
+                            )
+                        }
+                            .getOrNull()
+                    if (dialerRecordIntent != null) {
+                        send(dialerRecordIntent)?.let { onClick ->
+                            actions.removeAll { it.role == PopupActionRole.CallRecord }
+                            actions +=
+                                PopupActionModel(
+                                    context.getString(
+                                        if (callRecordingActive) R.string.lunaris_bar_stop_recording
+                                        else R.string.lunaris_bar_record_call
+                                    ),
+                                    onClick,
+                                    emphasized = callRecordingActive,
+                                    role = PopupActionRole.CallRecord,
+                                )
+                        }
+                    }
+                    if (event.callType != "Phone:incoming") {
+                        val numberSnapshot = callPhoneNumber
+                        val contactUriSnapshot = callContactUri
+                        val callerNameSnapshot = event.callerName
+                        actions +=
+                            PopupActionModel(
+                                context.getString(R.string.lunaris_bar_message),
+                                {
+                                    launchCallMessage(
+                                        numberSnapshot,
+                                        contactUriSnapshot,
+                                        callerNameSnapshot,
+                                    )
+                                },
+                                role = PopupActionRole.CallMessage,
+                            )
                     }
                     listOf(
                             Triple(
@@ -486,17 +650,18 @@ constructor(
                 is IslandEvent.PromotedOngoing -> {
                     iconRes = R.drawable.dynamic_island_notification
                     appName = event.appName
-                    val navigation =
-                        event.sbn.notification.category ==
-                            android.app.Notification.CATEGORY_NAVIGATION
-                    chipDrawable = if (navigation) event.appIcon else loadAppIcon(event.sbn)?.drawable
+                    val navigation = live?.type == LiveActivityType.Navigation
+                    val launcherIcon = if (navigation) null else loadAppIcon(event.sbn)
+                    chipDrawable = if (navigation) event.appIcon else launcherIcon?.drawable
+                    appIcon = launcherIcon.takeIf { live != null }
                     indeterminate = !navigation && event.isIndeterminate
                     icon = event.appIcon
                     notificationActions(event.actions)
                     open(event.sbn.notification.contentIntent)
                     progress = event.progress.takeIf { !navigation && it >= 0f }
-                    prominentText = ongoing?.prominentText
-                    checkNotNull(ongoing).title to ongoing.text
+                    prominentText = live?.content?.let { it.distance ?: it.eta }
+                    if (live != null) live.content.headline to live.content.detail
+                    else checkNotNull(ongoing).title to ongoing.text
                 }
                 is IslandEvent.Timer -> {
                     icon = event.appIcon
@@ -530,6 +695,15 @@ constructor(
                     open(event.sbn?.notification?.contentIntent)
                     event.songTitle to event.artist
                 }
+                is IslandEvent.AppSwitch -> {
+                    iconRes = R.drawable.ic_apps_expressive
+                    icon = (event.previousApp ?: event.recentApps.firstOrNull())?.appIcon
+                    context.getString(R.string.dynamic_island_recent_apps) to
+                        context.getString(
+                            R.string.dynamic_island_recent_apps_count,
+                            event.recentApps.size,
+                        )
+                }
                 else -> return null
             }
         val compactIcon =
@@ -538,7 +712,8 @@ constructor(
                 is IslandEvent.BiometricUnlock,
                 is IslandEvent.Call,
                 is IslandEvent.Hotspot,
-                is IslandEvent.RingerMode -> Icon.Resource(iconRes, null)
+                is IslandEvent.RingerMode,
+                is IslandEvent.DoNotDisturb -> Icon.Resource(iconRes, null)
                 is IslandEvent.Notification ->
                     chipDrawable?.let { Icon.Loaded(it, null) }
                         ?: Icon.Resource(iconRes, null)
@@ -586,9 +761,14 @@ constructor(
                             progress != null -> "${(progress.coerceIn(0f, 1f) * 100).toInt()}%"
                             else -> notificationCount.toString()
                         }
-                    is IslandEvent.PromotedOngoing -> ongoing?.chipText
+                    is IslandEvent.PromotedOngoing ->
+                        if (live != null) live.chipText(event.shortText, ongoing?.chipText)
+                        else ongoing?.chipText
                     is IslandEvent.Bluetooth -> null
                     is IslandEvent.Hotspot -> event.numDevices.toString()
+                    is IslandEvent.DoNotDisturb -> text
+                    is IslandEvent.AppSwitch -> event.recentApps.size.toString()
+                    is IslandEvent.AudioRecording -> if (pulse) title else prominentText
                     else -> title
                 },
             callStartTimeMs = callStartTimeMs,
@@ -598,12 +778,15 @@ constructor(
                         event.createdAt.takeIf { event.callType == "Phone:incoming" }
                     is IslandEvent.BiometricUnlock -> event.createdAt
                     is IslandEvent.Notification -> event.createdAt
+                    is IslandEvent.Bluetooth ->
+                        event.connectedAtElapsedMs.takeIf { event.deviceImage != null }
                     else -> null
                 },
             autoPopupDurationMs =
                 when (event) {
                     is IslandEvent.BiometricUnlock -> 2_000L
                     is IslandEvent.Notification -> 4_500L
+                    is IslandEvent.Bluetooth -> 1_600L
                     else -> 0L
                 },
             colors = ColorsModel.DynamicIsland,
@@ -634,7 +817,155 @@ constructor(
                     chargingDetails =
                         chargingDetails.takeIf { event is IslandEvent.Charging }.orEmpty(),
                     reply = (event as? IslandEvent.Notification)?.let(::notificationReply),
+                    recordingStartTimeMs =
+                        (event as? IslandEvent.AudioRecording)?.startTimeMs,
+                    recordingPausedDurationMs =
+                        (event as? IslandEvent.AudioRecording)?.pausedDurationMs ?: 0L,
+                    recordingPausedAtMs = (event as? IslandEvent.AudioRecording)?.pausedAtMs,
+                    live = live,
+                    ringerMode = (event as? IslandEvent.RingerMode)?.mode,
+                    isFingerprintUnlock = isFingerprintUnlock,
+                    callPhoneNumber = callPhoneNumber,
+                    callContactUri = callContactUri,
+                    callHasRealPhoto = callHasRealPhoto,
+                    callHasCallerImage = callHasCallerImage,
+                    callRecordingActive = callRecordingActive,
+                    callAudioRoute = callAudioRoute,
+                    callAudioMuted = callAudioMuted,
+                    recentApps =
+                        (event as? IslandEvent.AppSwitch)
+                            ?.recentApps
+                            ?.map { app ->
+                                RecentAppModel(
+                                    label = app.appName,
+                                    icon = app.appIcon,
+                                    onOpen = { switchToApp(app.taskId) },
+                                    onClose = { closeApp(app.taskId) },
+                                )
+                            }
+                            .orEmpty(),
                 ),
         )
+    }
+
+    private fun LiveActivityInfo.chipText(shortText: String, fallback: String?): String? =
+        when (type) {
+            LiveActivityType.Navigation ->
+                content.distance
+                    ?: shortText.trim().ifEmpty { null }
+                    ?: content.eta
+                    ?: content.headline
+            LiveActivityType.Delivery,
+            LiveActivityType.Ride ->
+                content.eta
+                    ?: shortText.trim().ifEmpty { null }
+                    ?: content.stage?.let { context.getString(it.labelRes) }
+                    ?: fallback
+        }
+
+    private fun extractDialablePhoneNumber(raw: String?): String? {
+        val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        var digits = 0
+        for (ch in value) {
+            when {
+                ch.isDigit() -> digits++
+                ch in "+-() .*" || ch == '#' -> Unit
+                else -> return null
+            }
+        }
+        return value.takeIf { digits >= 3 }
+    }
+
+    private fun launchCallMessage(
+        phoneNumber: String?,
+        contactUri: String?,
+        callerName: String?,
+    ) {
+        if (!phoneNumber.isNullOrBlank()) {
+            startSmsActivity(phoneNumber)
+            return
+        }
+        Thread {
+            val resolved = resolvePhoneNumberFromContacts(contactUri, callerName)
+            startSmsActivity(resolved)
+        }.start()
+    }
+
+    private fun startSmsActivity(phoneNumber: String?) {
+        val intent =
+            if (!phoneNumber.isNullOrBlank()) {
+                Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", phoneNumber, null))
+            } else {
+                Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_APP_MESSAGING)
+                    Telephony.Sms.getDefaultSmsPackage(context)?.let { setPackage(it) }
+                }
+            }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        activityStarter.postStartActivityDismissingKeyguard(intent, 0)
+    }
+
+    private fun resolvePhoneNumberFromContacts(
+        contactUri: String?,
+        callerName: String?,
+    ): String? {
+        val resolver = context.contentResolver
+        return try {
+            var contactId: Long? = null
+            if (!contactUri.isNullOrBlank()) {
+                val parsed = Uri.parse(contactUri)
+                val lookup =
+                    ContactsContract.Contacts.lookupContact(resolver, parsed) ?: parsed
+                resolver
+                    .query(lookup, arrayOf(ContactsContract.Contacts._ID), null, null, null)
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) contactId = cursor.getLong(0)
+                    }
+            }
+            if (contactId == null && !callerName.isNullOrBlank()) {
+                resolver
+                    .query(
+                        ContactsContract.Contacts.CONTENT_URI,
+                        arrayOf(ContactsContract.Contacts._ID),
+                        "${ContactsContract.Contacts.DISPLAY_NAME} = ? COLLATE NOCASE AND ${ContactsContract.Contacts.HAS_PHONE_NUMBER} > 0",
+                        arrayOf(callerName),
+                        null,
+                    )
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) contactId = cursor.getLong(0)
+                    }
+            }
+            val id = contactId ?: return null
+            resolver
+                .query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                    arrayOf(id.toString()),
+                    "${ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY} DESC, ${ContactsContract.CommonDataKinds.Phone.IS_PRIMARY} DESC",
+                )
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() }
+                    else null
+                }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private companion object {
+        private const val EXTRA_CALL_NUMBER = "com.android.incallui.extra.CALL_NUMBER"
+        private const val EXTRA_CALL_CONTACT_URI = "com.android.incallui.extra.CALL_CONTACT_URI"
+        private const val EXTRA_CALL_HAS_REAL_PHOTO =
+            "com.android.incallui.extra.CALL_HAS_REAL_PHOTO"
+        private const val EXTRA_CALL_SPEAKER_INTENT =
+            "com.android.incallui.extra.CALL_SPEAKER_INTENT"
+        private const val EXTRA_CALL_AUDIO_ROUTE = "com.android.incallui.extra.CALL_AUDIO_ROUTE"
+        private const val EXTRA_CALL_AUDIO_MUTED = "com.android.incallui.extra.CALL_AUDIO_MUTED"
+        private const val EXTRA_CALL_RECORD_INTENT = "com.android.incallui.extra.CALL_RECORD_INTENT"
+        private const val EXTRA_CALL_RECORDING_ACTIVE =
+            "com.android.incallui.extra.CALL_RECORDING_ACTIVE"
     }
 }

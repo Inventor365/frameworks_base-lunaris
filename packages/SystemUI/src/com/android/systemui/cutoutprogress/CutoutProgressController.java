@@ -21,15 +21,18 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.HandlerExecutor;
+import android.view.Gravity;
 import android.view.WindowManager;
 
 import com.android.systemui.CoreStartable;
 import com.android.systemui.dagger.SysUISingleton;
 import com.android.systemui.dagger.qualifiers.Main;
 import com.android.systemui.cutoutprogress.ring.CutoutRingView;
+import com.android.systemui.plugins.statusbar.StatusBarStateController;
 import com.android.systemui.settings.UserTracker;
 import com.android.systemui.statusbar.policy.ConfigurationController;
 import com.android.systemui.statusbar.notification.collection.NotifPipeline;
@@ -72,6 +75,7 @@ public class CutoutProgressController implements CoreStartable {
     private final Handler mMainHandler;
     private final ConfigurationController mConfigurationController;
     private final UserTracker mUserTracker;
+    private final StatusBarStateController mStatusBarStateController;
 
     private final CutoutProgressSettings mSettings;
     private final DownloadStateTracker mTracker;
@@ -79,6 +83,7 @@ public class CutoutProgressController implements CoreStartable {
 
     private MusicRingController mMusicController;
 
+    private WindowManager.LayoutParams mOverlayParams;
     private boolean mOverlayAttached = false;
     private boolean mListenerRegistered = false;
     private boolean mBatteryReceiverRegistered = false;
@@ -112,18 +117,28 @@ public class CutoutProgressController implements CoreStartable {
         }
     };
 
+    private final StatusBarStateController.StateListener mStateListener =
+            new StatusBarStateController.StateListener() {
+                @Override
+                public void onDozingChanged(boolean isDozing) {
+                    mRingView.setDozing(isDozing);
+                }
+            };
+
     @Inject
     public CutoutProgressController(
             Context context,
             NotifPipeline notifPipeline,
             @Main Handler mainHandler,
             ConfigurationController configurationController,
-            UserTracker userTracker) {
+            UserTracker userTracker,
+            StatusBarStateController statusBarStateController) {
         mContext = context;
         mPipeline = notifPipeline;
         mMainHandler = mainHandler;
         mConfigurationController = configurationController;
         mUserTracker = userTracker;
+        mStatusBarStateController = statusBarStateController;
         mSettings = new CutoutProgressSettings(
                 context.getContentResolver(), mainHandler);
         mTracker = new DownloadStateTracker();
@@ -132,6 +147,9 @@ public class CutoutProgressController implements CoreStartable {
     @Override
     public void start() {
         mRingView = new CutoutRingView(mContext);
+        mRingView.setWindowBoundsListener(this::onOverlayBoundsChanged);
+        mRingView.setDozing(mStatusBarStateController.isDozing());
+        mStatusBarStateController.addCallback(mStateListener);
         bindTrackerToView();
 
         mMusicController = new MusicRingController(mContext, mMainHandler, mRingView);
@@ -183,7 +201,7 @@ public class CutoutProgressController implements CoreStartable {
     private void applyBatteryState() {
         Intent intent = mLastBatteryIntent;
         if (!mSettings.isEnabled() || intent == null) {
-            mRingView.setChargingState(false, 0);
+            mRingView.setChargingState(false, 0, false);
             mRingView.setBatteryIndicatorState(false, 0);
             return;
         }
@@ -194,15 +212,16 @@ public class CutoutProgressController implements CoreStartable {
         int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
         int pct = scale > 0 ? level * 100 / scale : 0;
 
+        boolean full = status == BatteryManager.BATTERY_STATUS_FULL || pct >= 100;
         boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
                 || status == BatteryManager.BATTERY_STATUS_FULL;
 
         mRingView.setChargingPulseEnabled(mSettings.isChargingPulseEnabled());
         if (charging) {
             mRingView.setBatteryIndicatorState(false, 0);
-            mRingView.setChargingState(mSettings.isChargingRingEnabled(), pct);
+            mRingView.setChargingState(mSettings.isChargingRingEnabled(), pct, full);
         } else {
-            mRingView.setChargingState(false, 0);
+            mRingView.setChargingState(false, 0, false);
             mRingView.setBatteryIndicatorState(mSettings.isBatteryIndicatorEnabled(), pct);
         }
     }
@@ -210,9 +229,11 @@ public class CutoutProgressController implements CoreStartable {
     private void attachOverlay() {
         if (mOverlayAttached) return;
 
+        mRingView.refreshMetrics();
+        Rect bounds = mRingView.getWindowBounds();
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
+                bounds.width(),
+                bounds.height(),
                 WINDOW_TYPE,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -222,13 +243,29 @@ public class CutoutProgressController implements CoreStartable {
 
         params.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        params.x = bounds.left;
+        params.y = bounds.top;
+        params.setFitInsetsTypes(0);
+        params.setCanPlayMoveAnimation(false);
         params.setTitle("CutoutProgressOverlay");
 
         WindowManager wm = mContext.getSystemService(WindowManager.class);
         if (wm != null) {
-            wm.addView(mRingView, params);
+            mOverlayParams = params;
             mOverlayAttached = true;
+            wm.addView(mRingView, params);
         }
+    }
+
+    private void onOverlayBoundsChanged(Rect bounds) {
+        if (!mOverlayAttached) return;
+        mOverlayParams.x = bounds.left;
+        mOverlayParams.y = bounds.top;
+        mOverlayParams.width = bounds.width();
+        mOverlayParams.height = bounds.height();
+        WindowManager wm = mContext.getSystemService(WindowManager.class);
+        if (wm != null) wm.updateViewLayout(mRingView, mOverlayParams);
     }
 
     private void detachOverlay() {
@@ -278,7 +315,7 @@ public class CutoutProgressController implements CoreStartable {
         mContext.unregisterReceiver(mBatteryReceiver);
         mBatteryReceiverRegistered = false;
         mLastBatteryIntent = null;
-        mRingView.setChargingState(false, 0);
+        mRingView.setChargingState(false, 0, false);
         mRingView.setBatteryIndicatorState(false, 0);
     }
 

@@ -175,6 +175,7 @@ import com.android.wm.shell.freeform.FreeformTaskTransitionStarter;
 import com.android.wm.shell.freeform.FreeformTaskTransitionStarterInitializer;
 import com.android.wm.shell.freeform.TaskChangeListener;
 import com.android.wm.shell.keyguard.KeyguardTransitionHandler;
+import com.android.wm.shell.lmofreeform.LmoFreeformController;
 import com.android.wm.shell.onehanded.OneHandedController;
 import com.android.wm.shell.pip.PipTransitionController;
 import com.android.wm.shell.recents.RecentTasksController;
@@ -2081,6 +2082,24 @@ public abstract class WMShellModule {
         return new DragToBubbleController(context, bubbleController);
     }
 
+    @WMSingleton
+    @Provides
+    static LmoFreeformController provideLmoFreeformController(
+            Context context,
+            ShellInit shellInit,
+            ShellController shellController,
+            ShellTaskOrganizer shellTaskOrganizer,
+            Transitions transitions,
+            DisplayController displayController,
+            DisplayImeController displayImeController,
+            @ShellMainThread ShellExecutor mainExecutor,
+            @ShellBackgroundThread ShellExecutor bgExecutor,
+            Lazy<Optional<SplitScreenController>> splitScreenController) {
+        return new LmoFreeformController(context, shellInit, shellController, shellTaskOrganizer,
+                transitions, displayController, displayImeController, mainExecutor, bgExecutor,
+                splitScreenController);
+    }
+
     //
     // Misc
     //
@@ -2104,7 +2123,8 @@ public abstract class WMShellModule {
             Optional<DesktopImeHandler> desktopImeHandler,
             ShellCrashHandler shellCrashHandler,
             AppToWebEducationController appToWebEducationController,
-            QuitFocusedAppKeyGestureHandler quitFocusedAppKeyGestureHandler) {
+            QuitFocusedAppKeyGestureHandler quitFocusedAppKeyGestureHandler,
+            LmoFreeformController lmoFreeformController) {
         return new Object();
     }
 

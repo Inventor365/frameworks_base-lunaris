@@ -15,6 +15,7 @@
  */
 package com.android.systemui.keyguard.domain.interactor
 
+import android.os.SystemClock
 import com.android.app.tracing.coroutines.launchTraced as launch
 import com.android.keyguard.logging.ScrimLogger
 import com.android.systemui.dagger.SysUISingleton
@@ -23,14 +24,18 @@ import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.keyguard.data.repository.DEFAULT_REVEAL_DURATION
 import com.android.systemui.keyguard.data.repository.MINMODE_REVEAL_DURATION
 import com.android.systemui.keyguard.data.repository.LightRevealScrimRepository
+import com.android.systemui.keyguard.data.repository.LiquidGlassRevealRepository
 import com.android.systemui.keyguard.shared.model.Edge
 import com.android.systemui.keyguard.shared.model.KeyguardState
+import com.android.systemui.keyguard.shared.model.LiquidGlassWallpaperZoom
+import com.android.systemui.keyguard.shared.model.TransitionStep
 import com.android.systemui.minmode.MinModeManager
 import com.android.systemui.power.domain.interactor.PowerInteractor
 import com.android.systemui.power.shared.model.ScreenPowerState
 import com.android.systemui.power.shared.model.WakeSleepReason
 import com.android.systemui.scene.shared.model.Scenes
 import com.android.systemui.statusbar.LightRevealEffect
+import com.android.systemui.statusbar.LiquidGlassReveal
 import com.android.systemui.util.kotlin.BooleanFlowOperators.anyOf
 import com.android.systemui.util.kotlin.sample
 import dagger.Lazy
@@ -39,11 +44,17 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.runningFold
+import kotlinx.coroutines.withTimeoutOrNull
+import org.lunaris.clockmaker.LiquidGlassWallpaper
 
 @SysUISingleton
 class LightRevealScrimInteractor
@@ -56,6 +67,7 @@ constructor(
     private val powerInteractor: Lazy<PowerInteractor>,
     @Background backgroundDispatcher: CoroutineDispatcher,
     private val minModeManagerOptional: Optional<MinModeManager>,
+    private val liquidGlassRepository: LiquidGlassRevealRepository,
 ) {
     private val minModeManager = minModeManagerOptional.orElse(null)
 
@@ -65,10 +77,11 @@ constructor(
 
     private fun listenForStartedKeyguardTransitionStep() {
         scope.launch {
-            transitionInteractor.startedKeyguardTransitionStep.collect {
+            transitionInteractor.startedKeyguardTransitionStep.collectLatest {
                 scrimLogger.d(TAG, "listenForStartedKeyguardTransitionStep", it)
                 val reveal = willBeRevealedInState(it.to)
                 val lastSleepReason = powerInteractor.get().detailedWakefulness.value.lastSleepReason
+                val liquidGlassWake = isLiquidGlassWake(it)
                 val animationDuration =
                     if (!reveal && lastSleepReason == WakeSleepReason.TOUCH_ANIMATION_COMPLETE) {
                         0L
@@ -80,9 +93,19 @@ constructor(
                         0L
                     } else if (minModeManager?.isMinModeEnabled() == true) {
                         MINMODE_REVEAL_DURATION
+                    } else if (liquidGlassWake) {
+                        LiquidGlassReveal.DURATION
                     } else {
                         DEFAULT_REVEAL_DURATION
                     }
+
+                if (liquidGlassWake) {
+                    withTimeoutOrNull(SCREEN_ON_TIMEOUT_MS) {
+                        powerInteractor.get().screenPowerState.first { state ->
+                            state == ScreenPowerState.SCREEN_ON
+                        }
+                    }
+                }
 
                 repository.startRevealAmountAnimator(
                     reveal,
@@ -103,7 +126,17 @@ constructor(
      * LiftReveal.
      */
     val lightRevealEffect: Flow<LightRevealEffect> =
-        transitionInteractor.startedKeyguardTransitionStep.sample(repository.revealEffect)
+        transitionInteractor.startedKeyguardTransitionStep
+            .sample(repository.revealEffect, ::Pair)
+            .runningFold(RevealState()) { current, (step, effect) ->
+                resolveRevealState(current, step, effect)
+            }
+            .mapNotNull { it.effect }
+
+    val liquidGlassWallpaper: Flow<LiquidGlassWallpaper?> = liquidGlassRepository.wallpaper
+
+    val liquidGlassWallpaperZoom: Flow<LiquidGlassWallpaperZoom> =
+        liquidGlassRepository.wallpaperZoom
 
     /** Limit the max alpha for the scrim to allow for some transparency */
     val maxAlpha: Flow<Float> =
@@ -182,7 +215,60 @@ constructor(
         }
     }
 
+    private data class RevealState(
+        val effect: LightRevealEffect? = null,
+        val liquidGlassEndTime: Long = 0L,
+    )
+
+    private fun isLiquidGlassWake(step: TransitionStep): Boolean =
+        liquidGlassRepository.isEnabled.value &&
+            (step.from == KeyguardState.AOD || step.from == KeyguardState.DOZING) &&
+            step.to == KeyguardState.LOCKSCREEN &&
+            step.value == 0f &&
+            minModeManager?.isMinModeEnabled() != true
+
+    private fun resolveRevealState(
+        current: RevealState,
+        step: TransitionStep,
+        effect: LightRevealEffect,
+    ): RevealState {
+        val now = SystemClock.uptimeMillis()
+        val running = current.effect as? LiquidGlassReveal
+        return when {
+            isLiquidGlassWake(step) ->
+                RevealState(
+                    LiquidGlassReveal(effect),
+                    now + LiquidGlassReveal.DURATION + maxScreenOnDelay(),
+                )
+            running != null && now < current.liquidGlassEndTime ->
+                current.copy(
+                    effect =
+                        running.copy(
+                            showWallpaper =
+                                running.showWallpaper && isWallpaperVisibleInState(step.to)
+                        )
+                )
+            else -> RevealState(effect)
+        }
+    }
+
+    private fun maxScreenOnDelay(): Long =
+        if (powerInteractor.get().screenPowerState.value == ScreenPowerState.SCREEN_ON) 0L
+        else SCREEN_ON_TIMEOUT_MS
+
+    private fun isWallpaperVisibleInState(state: KeyguardState): Boolean =
+        when (state) {
+            KeyguardState.OFF,
+            KeyguardState.DOZING,
+            KeyguardState.AOD,
+            KeyguardState.ALTERNATE_BOUNCER,
+            KeyguardState.PRIMARY_BOUNCER,
+            KeyguardState.LOCKSCREEN -> true
+            else -> false
+        }
+
     companion object {
+        private const val SCREEN_ON_TIMEOUT_MS = 500L
         val TAG = LightRevealScrimInteractor::class.simpleName!!
     }
 }

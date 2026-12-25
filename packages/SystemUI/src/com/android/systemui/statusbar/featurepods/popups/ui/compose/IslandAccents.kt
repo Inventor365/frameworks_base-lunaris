@@ -46,7 +46,4 @@ object IslandAccents {
     val Calls = Color(0xFF34D399)
     val Notifications = Color(0xFFA78BFA)
     val System = Color(0xFF22C7D6)
-
-    /** Translucent fill used behind a feature glyph inside [IslandGlyphBadge]. */
-    fun badgeFill(accent: Color): Color = accent.copy(alpha = 0.20f)
 }

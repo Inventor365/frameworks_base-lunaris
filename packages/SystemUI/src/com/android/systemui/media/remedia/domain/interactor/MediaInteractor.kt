@@ -150,6 +150,9 @@ constructor(
             override val key
                 get() = dataModel.instanceId
 
+            override val packageName: String
+                get() = dataModel.packageName
+
             override val appName
                 get() = dataModel.appName
 

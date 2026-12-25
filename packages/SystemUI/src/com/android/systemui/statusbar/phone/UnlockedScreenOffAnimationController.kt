@@ -3,10 +3,8 @@ package com.android.systemui.statusbar.phone
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
-import android.app.ActivityManager
 import android.content.Context
 import android.database.ContentObserver
-import android.hardware.display.AmbientDisplayConfiguration
 import android.os.Handler
 import android.os.PowerManager
 import android.provider.Settings
@@ -25,6 +23,7 @@ import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.display.domain.interactor.DisplayStateInteractor
 import com.android.systemui.keyguard.KeyguardViewMediator
 import com.android.systemui.keyguard.WakefulnessLifecycle
+import com.android.systemui.plugins.statusbar.StatusBarStateController
 import com.android.systemui.res.R
 import com.android.systemui.shade.ShadeViewController
 import com.android.systemui.shade.domain.interactor.PanelExpansionInteractor
@@ -51,6 +50,7 @@ import javax.inject.Inject
  * visible, because the transition to KEYGUARD causes brief jank.
  */
 private const val ANIMATE_IN_KEYGUARD_DELAY = 600L
+private const val PENDING_LOCK_FALLBACK_DELAY = 900L
 
 /** Duration for the light reveal portion of the animation. */
 private const val LIGHT_REVEAL_ANIMATION_DURATION = 500L
@@ -102,6 +102,17 @@ constructor(
      * sleep.
      */
     private var decidedToAnimateGoingToSleep: Boolean? = null
+
+    private var hideNotificationsUntilDozed = false
+
+    private val dozeAmountListener =
+        object : StatusBarStateController.StateListener {
+            override fun onDozeAmountChanged(linear: Float, eased: Float) {
+                if (linear == 1f) {
+                    hideNotificationsUntilDozed = false
+                }
+            }
+        }
 
     private val lightRevealAnimator =
         ValueAnimator.ofFloat(1f, 0f).apply {
@@ -159,6 +170,12 @@ constructor(
             lightRevealAnimator.start()
         }
 
+    private val pendingLockFallback = Runnable {
+        if (!powerManager.isInteractive(Display.DEFAULT_DISPLAY)) {
+            keyguardViewMediatorLazy.get().maybeHandlePendingLock()
+        }
+    }
+
     private val animatorDurationScaleObserver =
         object : ContentObserver(null) {
             override fun onChange(selfChange: Boolean) {
@@ -183,6 +200,7 @@ constructor(
             animatorDurationScaleObserver,
         )
         wakefulnessLifecycle.addObserver(this)
+        statusBarStateControllerImpl.addCallback(dozeAmountListener)
     }
 
     fun updateAnimatorDurationScale() {
@@ -190,10 +208,7 @@ constructor(
             fixScale(globalSettings.getFloat(Settings.Global.ANIMATOR_DURATION_SCALE, 1f))
     }
 
-    // Screen-off peek can finish without running the keyguard animation's pending-lock callback.
-    override fun shouldDelayKeyguardShow(): Boolean =
-        shouldPlayAnimation() &&
-            AmbientDisplayConfiguration(context).alwaysOnEnabled(ActivityManager.getCurrentUser())
+    override fun shouldDelayKeyguardShow(): Boolean = shouldPlayAnimation()
 
     override fun isKeyguardShowDelayed(): Boolean = isAnimationPlaying()
 
@@ -274,6 +289,9 @@ constructor(
     override fun onStartedWakingUp() {
         // Waking up, so reset this flag.
         decidedToAnimateGoingToSleep = null
+        if (!statusBarStateControllerImpl.isDozing) {
+            hideNotificationsUntilDozed = false
+        }
 
         shouldAnimateInKeyguard = false
         DejankUtils.removeCallbacks(startLightRevealCallback)
@@ -297,10 +315,12 @@ constructor(
     }
 
     override fun startAnimation(): Boolean {
+        hideNotificationsUntilDozed = false
         if (wakefulnessLifecycle.lastSleepReason ==
             PowerManager.GO_TO_SLEEP_REASON_TOUCH_ANIMATION_COMPLETE
         ) {
             decidedToAnimateGoingToSleep = false
+            hideNotificationsUntilDozed = dozeParameters.get().canControlUnlockedScreenOff()
             return false
         }
         if (shouldPlayUnlockedScreenOffAnimation()) {
@@ -343,6 +363,10 @@ constructor(
                         // Show AOD. That'll cause the KeyguardVisibilityHelper to call
                         // #animateInKeyguard.
                         shadeLockscreenInteractorLazy.get().showAodUi()
+                        handler.postDelayed(
+                            pendingLockFallback,
+                            (PENDING_LOCK_FALLBACK_DELAY * animatorDurationScale).toLong(),
+                        )
                     }
                 },
                 (ANIMATE_IN_KEYGUARD_DELAY * animatorDurationScale).toLong(),
@@ -432,7 +456,15 @@ constructor(
     override fun shouldHideScrimOnWakeUp(): Boolean = isScreenOffLightRevealAnimationPlaying()
 
     override fun overrideNotificationsDozeAmount(): Boolean =
-        shouldPlayUnlockedScreenOffAnimation() && isAnimationPlaying()
+        shouldHideNotificationsUntilDozed() ||
+            (shouldPlayUnlockedScreenOffAnimation() && isAnimationPlaying())
+
+    private fun shouldHideNotificationsUntilDozed(): Boolean =
+        hideNotificationsUntilDozed &&
+            (statusBarStateControllerImpl.isDozing ||
+                wakefulnessLifecycle.wakefulness == WakefulnessLifecycle.WAKEFULNESS_ASLEEP ||
+                wakefulnessLifecycle.wakefulness ==
+                    WakefulnessLifecycle.WAKEFULNESS_GOING_TO_SLEEP)
 
     override fun shouldShowAodIconsWhenShade(): Boolean = isAnimationPlaying()
 

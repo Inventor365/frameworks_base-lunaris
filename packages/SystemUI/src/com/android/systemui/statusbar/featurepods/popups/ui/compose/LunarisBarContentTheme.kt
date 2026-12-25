@@ -33,8 +33,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.android.systemui.common.shared.model.Icon
+import com.android.systemui.statusbar.featurepods.info.shared.model.InfoModel
 import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipId
 import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupContentModel
+import com.android.systemui.statusbar.featurepods.popups.ui.model.SystemEventKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -420,7 +422,15 @@ internal fun LunarisBarContentTheme(
 
 internal fun PopupContentModel.lunarisBarFeature(chipId: PopupChipId? = null): String? =
     when (this) {
-        is PopupContentModel.SystemEvent -> kind.name.lowercase()
+        is PopupContentModel.SystemEvent ->
+            if (kind == SystemEventKind.Dnd) "ringer" else kind.name.lowercase()
+        is PopupContentModel.Info ->
+            when (model) {
+                is InfoModel.Weather -> "weather"
+                is InfoModel.WeatherAlert -> "weatheralert"
+                is InfoModel.Calendar -> "calendar"
+                is InfoModel.Steps -> "steps"
+            }
         is PopupContentModel.Alarm -> "alarm"
         is PopupContentModel.Stopwatch -> "stopwatch"
         is PopupContentModel.ScreenRecord -> "screenrecord"

@@ -24,6 +24,7 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.SystemClock
 import android.util.Log
+import com.android.systemui.media.TidalSearch
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -63,8 +64,6 @@ object LunarisMotionArt {
     private const val MISS_TTL_MS = 60L * 60 * 1000
     private const val MAX_LOOKUPS = 256
     private const val MAX_APPLE_ALBUMS = 2
-    private const val TIDAL_SEARCH = "https://api.tidal.com/v1/search"
-    private const val TIDAL_TOKEN = "vNVdglQOjFJJGG2U"
     private const val VIVI_MANIFEST = "https://vivimusicanvas.mkmdevilmi.workers.dev/canvas.json"
     private const val FALLBACK_RETRY_MS = 30L * 60 * 1000
     private const val SAMPLE_BUFFER_BYTES = 2 * 1024 * 1024
@@ -85,7 +84,6 @@ object LunarisMotionArt {
     private val MARKS = Regex("\\p{Mn}+")
     private val BRACKETS = Regex("\\(.*?\\)|\\[.*?]")
     private val SYMBOLS = Regex("[^\\p{L}\\p{N}]")
-    private val TIDAL_COVER = Regex("[0-9a-fA-F]+(?:-[0-9a-fA-F]+){4}")
     private val COMPILATION_MARKERS = listOf("playlist", "essentials", "dj mix", "mixed by")
 
     private data class Lookup(val name: String?, val time: Long)
@@ -94,7 +92,6 @@ object LunarisMotionArt {
     private val lookups = LinkedHashMap<String, Lookup>(MAX_LOOKUPS, 0.75f, true)
     private var viviEntries: List<ViviEntry> = emptyList()
     private var viviRefreshTime = 0L
-    private var tidalRetryTime = 0L
 
     suspend fun find(
         context: Context,
@@ -211,41 +208,14 @@ object LunarisMotionArt {
     }
 
     private suspend fun fromTidal(dir: File, artist: String, title: String): String? {
-        val now = SystemClock.elapsedRealtime()
-        if (now < tidalRetryTime) return null
-        val country = Locale.getDefault().country.uppercase(Locale.ROOT).ifEmpty { "US" }
-        val query = URLEncoder.encode("$artist $title", "UTF-8")
-        val search =
-            try {
-                fetch(
-                    "$TIDAL_SEARCH?query=$query&limit=10&types=TRACKS&countryCode=$country",
-                    mapOf("X-Tidal-Token" to TIDAL_TOKEN),
-                )
-            } catch (e: IOException) {
-                tidalRetryTime = now + FALLBACK_RETRY_MS
-                throw e
-            }
-        val cover = parseTidal(search, artist, title) ?: return null
+        val cover =
+            TidalSearch.find(artist, title, ::fetch).firstNotNullOfOrNull { track ->
+                track.videoCover?.takeIf { matches(track.title, track.artists, artist, title) }
+            } ?: return null
         val name = "tidal-$cover"
         val target = File(dir, "$name.mp4")
         val url = "https://resources.tidal.com/videos/${cover.replace('-', '/')}/1280x1280.mp4"
         return name.takeIf { isCached(target) || downloadFile(url, target) }
-    }
-
-    internal fun parseTidal(search: String, artist: String, title: String): String? {
-        val items = JSONObject(search).optJSONObject("tracks")?.optJSONArray("items") ?: return null
-        for (i in 0 until items.length()) {
-            val track = items.optJSONObject(i) ?: continue
-            val credits = track.optJSONArray("artists")
-            val names =
-                (0 until (credits?.length() ?: 0)).mapNotNull {
-                    credits?.optJSONObject(it)?.optString("name")
-                }
-            if (!matches(track.optString("title"), names, artist, title)) continue
-            val cover = track.optJSONObject("album")?.optString("videoCover").orEmpty()
-            if (TIDAL_COVER.matches(cover)) return cover
-        }
-        return null
     }
 
     private suspend fun fromVivi(dir: File, artist: String, title: String): String? {

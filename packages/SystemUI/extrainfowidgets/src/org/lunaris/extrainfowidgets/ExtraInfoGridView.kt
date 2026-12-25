@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package org.lunaris.extrainfowidgets
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import org.lunaris.clockmaker.ClockGlass
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class ExtraInfoGridView(context: Context) : ViewGroup(context) {
@@ -12,6 +14,112 @@ class ExtraInfoGridView(context: Context) : ViewGroup(context) {
     private var glassPreview: ClockGlass? = null
     private var glassSpace: View? = null
     private var glassOffset = 0f
+    private var lastClockFraction = 0f
+    private var triggeredSwitchTarget = -1
+
+    var dozeAmount = 0f
+        set(value) {
+            if (!value.isFinite()) return
+            val amount = value.coerceIn(0f, 1f)
+            if (field == amount) return
+            field = amount
+            if (amount > 0.001f) {
+                triggeredSwitchTarget = if (lastClockFraction >= 0.5f) 1 else -1
+            }
+            applyAodAlpha()
+        }
+
+    var showOnAod = true
+        set(value) {
+            if (field == value) return
+            field = value
+            applyAodAlpha()
+        }
+
+    private fun applyAodAlpha() {
+        val amount = if (showOnAod) 1f else 1f - dozeAmount
+        for (index in 0 until childCount) {
+            val child = getChildAt(index) as InfoWidgetView
+            if (child.aodAlpha == amount) continue
+            child.aodAlpha = amount
+            child.alpha = child.opacityAlpha
+            child.visibility = if (amount > 0f) VISIBLE else INVISIBLE
+        }
+    }
+
+    var jellySuppressed = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) resetJelly()
+        }
+
+    fun setClockSmallFraction(value: Float, animate: Boolean = true) {
+        val next = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
+        val previous = lastClockFraction
+        lastClockFraction = next
+        if (!animate || dozeAmount > 0.001f || appearance.dozing || jellySuppressed ||
+            abs(next - previous) >= 0.95f) {
+            triggeredSwitchTarget = if (next >= 0.5f) 1 else -1
+            return
+        }
+        if (next > previous &&
+            next >= InfoWidgetJellyAnimator.SWITCH_TRIGGER_PROGRESS &&
+            triggeredSwitchTarget != 1) {
+            triggeredSwitchTarget = 1
+            playJelly(InfoWidgetJellyAnimator.Impulse.TO_SMALL)
+        } else if (next < previous &&
+            (1f - next) >= InfoWidgetJellyAnimator.SWITCH_TRIGGER_PROGRESS &&
+            triggeredSwitchTarget != -1) {
+            triggeredSwitchTarget = -1
+            playJelly(InfoWidgetJellyAnimator.Impulse.TO_LARGE)
+        }
+    }
+
+    fun setClockSmall(small: Boolean, animate: Boolean) {
+        val targetDir = if (small) 1 else -1
+        lastClockFraction = if (small) 1f else 0f
+        if (!animate || dozeAmount > 0.001f || appearance.dozing || jellySuppressed) {
+            triggeredSwitchTarget = targetDir
+            return
+        }
+        if (triggeredSwitchTarget != targetDir) {
+            triggeredSwitchTarget = targetDir
+            playJelly(
+                if (small) InfoWidgetJellyAnimator.Impulse.TO_SMALL
+                else InfoWidgetJellyAnimator.Impulse.TO_LARGE
+            )
+        }
+    }
+
+    fun playAodWakeJelly() {
+        playJelly(InfoWidgetJellyAnimator.Impulse.AOD_WAKE)
+    }
+
+    fun resetJelly() {
+        for (index in 0 until childCount) {
+            (getChildAt(index) as InfoWidgetView).resetJelly()
+        }
+    }
+
+    private fun playJelly(impulse: InfoWidgetJellyAnimator.Impulse) {
+        if (
+            jellySuppressed ||
+                appearance.dozing ||
+                !isAttachedToWindow ||
+                !isShown ||
+                windowVisibility != VISIBLE ||
+                !ValueAnimator.areAnimatorsEnabled()
+        ) {
+            return
+        }
+        for (index in 0 until childCount) {
+            val child = getChildAt(index) as InfoWidgetView
+            if (child.visibility == VISIBLE && child.alpha > 0f) {
+                child.playJelly(impulse)
+            }
+        }
+    }
 
     fun setGlassPreview(material: ClockGlass?, space: View, offsetY: Float = 0f) {
         glassPreview = material
@@ -77,6 +185,16 @@ class ExtraInfoGridView(context: Context) : ViewGroup(context) {
         rebuild()
     }
 
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (!isVisible) resetJelly()
+    }
+
+    override fun onDetachedFromWindow() {
+        resetJelly()
+        super.onDetachedFromWindow()
+    }
+
     private fun children() = (0 until childCount).map { getChildAt(it) as InfoWidgetView }
 
     private fun activeRows(): List<List<InfoWidget>> {
@@ -101,6 +219,7 @@ class ExtraInfoGridView(context: Context) : ViewGroup(context) {
                 }
             )
         }
+        applyAodAlpha()
         requestLayout()
     }
 

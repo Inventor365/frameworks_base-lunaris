@@ -26,6 +26,8 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionLegacyHelper
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
@@ -33,6 +35,7 @@ import android.view.KeyEvent
 import android.view.View
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.*
 
 class MediaSessionManagerHelper private constructor(private val context: Context) {
@@ -66,32 +69,62 @@ class MediaSessionManagerHelper private constructor(private val context: Context
         }
     }
 
-    private val tickerFlow = flow {
-        while (true) {
-            emit(Unit)
-            delay(1000)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val sessionEvents = callbackFlow<Unit> {
+        val sessionCallback = object : MediaController.Callback() {
+            override fun onPlaybackStateChanged(state: PlaybackState?) {
+                trySend(Unit)
+            }
+
+            override fun onAudioInfoChanged(info: MediaController.PlaybackInfo) {
+                trySend(Unit)
+            }
+
+            override fun onSessionDestroyed() {
+                trySend(Unit)
+            }
         }
-    }.flowOn(Dispatchers.Default)
+        var sessions = emptyList<MediaController>()
+
+        fun watch(controllers: List<MediaController>) {
+            sessions.forEach { it.unregisterCallback(sessionCallback) }
+            sessions = controllers
+            sessions.forEach { it.registerCallback(sessionCallback, mainHandler) }
+            trySend(Unit)
+        }
+
+        val sessionsListener =
+            MediaSessionManager.OnActiveSessionsChangedListener { watch(it.orEmpty()) }
+        mediaSessionManager.addOnActiveSessionsChangedListener(sessionsListener, null, mainHandler)
+        watch(mediaSessionManager.getActiveSessions(null))
+
+        awaitClose {
+            mediaSessionManager.removeOnActiveSessionsChangedListener(sessionsListener)
+            sessions.forEach { it.unregisterCallback(sessionCallback) }
+        }
+    }
+
+    private val activeControllers = sessionEvents
+        .mapLatest {
+            fetchActiveController().also { if (it == null) delay(SESSION_END_DELAY_MS) }
+        }
+        .distinctUntilChanged { old, new -> sameSessions(old, new) }
 
     init {
         lastSavedPackageName = Settings.System.getString(
             context.contentResolver,
             "media_session_last_package_name"
         )
+    }
 
-        scope.launch {
-            tickerFlow
-                .map { fetchActiveController() }
-                .distinctUntilChanged { old, new -> sameSessions(old, new) }
-                .collect { controller ->
-                    activeController?.unregisterCallback(mediaControllerCallback)
-                    activeController = controller
-                    controller?.registerCallback(mediaControllerCallback)
-                    _mediaMetadata.value = controller?.metadata
-                    _playbackState.value = controller?.playbackState
-                    saveLastNonNullPackageName()
-                }
-        }
+    private fun setActiveController(controller: MediaController?) {
+        activeController?.unregisterCallback(mediaControllerCallback)
+        activeController = controller
+        controller?.registerCallback(mediaControllerCallback)
+        _mediaMetadata.value = controller?.metadata
+        _playbackState.value = controller?.playbackState
+        saveLastNonNullPackageName()
     }
 
     private suspend fun fetchActiveController(): MediaController? = withContext(Dispatchers.IO) {
@@ -123,7 +156,7 @@ class MediaSessionManagerHelper private constructor(private val context: Context
 
     fun addMediaMetadataListener(listener: MediaMetadataListener) {
         listeners.add(listener)
-        if (listeners.size == 1) {
+        if (collectJob == null) {
             startCollecting()
         }
         listener.onMediaMetadataChanged()
@@ -139,6 +172,7 @@ class MediaSessionManagerHelper private constructor(private val context: Context
 
     private fun startCollecting() {
         collectJob = scope.launch {
+            launch { activeControllers.collect { setActiveController(it) } }
             launch { mediaMetadata.collect { notifyListeners { onMediaMetadataChanged() } } }
             launch { playbackState.collect { notifyListeners { onPlaybackStateChanged() } } }
         }
@@ -147,6 +181,7 @@ class MediaSessionManagerHelper private constructor(private val context: Context
     private fun stopCollecting() {
         collectJob?.cancel()
         collectJob = null
+        setActiveController(null)
     }
 
     private fun notifyListeners(action: MediaMetadataListener.() -> Unit) {
@@ -252,12 +287,14 @@ class MediaSessionManagerHelper private constructor(private val context: Context
     }
 
     companion object {
+        private const val SESSION_END_DELAY_MS = 500L
+
         @Volatile
         private var instance: MediaSessionManagerHelper? = null
 
         fun getInstance(context: Context): MediaSessionManagerHelper =
             instance ?: synchronized(this) {
-                instance ?: MediaSessionManagerHelper(context).also { instance = it }
+                instance ?: MediaSessionManagerHelper(context.applicationContext).also { instance = it }
             }
     }
 }

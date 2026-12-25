@@ -25,28 +25,39 @@ import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SweepGradient;
 import android.graphics.Typeface;
+import android.hardware.display.DisplayManager;
 import android.text.TextPaint;
 import android.util.TypedValue;
+import android.view.Display;
 import android.view.DisplayCutout;
+import android.view.DisplayInfo;
 import android.view.Surface;
 import android.view.View;
-import android.view.WindowInsets;
+import android.view.animation.AnimationUtils;
 import android.view.animation.LinearInterpolator;
 
 import com.android.systemui.cutoutprogress.CutoutProgressSettings;
 
 import java.util.Objects;
+import java.util.function.Consumer;
 
 public final class CutoutRingView extends View {
 
     private static final long BURN_IN_HIDE_MS = 10_000L;
 
-    private static final long CHARGING_PULSE_INTERVAL_MS = 1500L;
     private static final long CHARGING_PULSE_DURATION_MS = 900L;
+    private static final long CHARGING_PULSE_FRAME_DELAY_MS = 28L;
+
+    private static final float SHINE_STROKE_SCALE = 1.2f;
+    private static final float ERROR_STROKE_SCALE = 1.5f;
+    private static final float GLOW_EXTENT_SCALE = 2f;
+    private static final float BOUNDS_MARGIN_PX = 2f;
+    private static final String WIDEST_PERCENT_TEXT = "100%";
 
     private static final int[] RAINBOW_COLORS = {
             0xFFFF0000,
@@ -67,6 +78,23 @@ public final class CutoutRingView extends View {
     private final RectF mPathBounds = new RectF();
     private final RectF mArcBounds = new RectF();
     private boolean mHasCutout = false;
+
+    private final DisplayManager mDisplayManager;
+    private final Display mDefaultDisplay;
+    private final DisplayInfo mDisplayInfo = new DisplayInfo();
+    private DisplayCutout mDisplayCutout = null;
+    private int mDisplayWidth = 0;
+    private int mDisplayHeight = 0;
+    private int mDisplayRotation = Surface.ROTATION_0;
+    private float mDisplayDensity = 0f;
+    private boolean mDisplayOn = true;
+    private boolean mDozing = false;
+
+    private final Rect mWindowBounds = new Rect();
+    private final Rect mTmpWindowBounds = new Rect();
+    private final RectF mContentBounds = new RectF();
+    private final RectF mTmpBounds = new RectF();
+    private Consumer<Rect> mWindowBoundsListener = null;
 
     private final OverlayAnimationHelper mAnim;
     private RingViewRenderer mRenderer;
@@ -101,9 +129,12 @@ public final class CutoutRingView extends View {
 
     private boolean mIsCharging = false;
     private int mBatteryPct = 0;
+    private boolean mBatteryFull = false;
     private boolean mChargingPulseEnabled = true;
     private float mChargingPulsePhase = 0f;
-    private ValueAnimator mChargingPulseAnim = null;
+    private boolean mChargingPulseRunning = false;
+    private long mChargingPulseStartMs = 0L;
+    private final Runnable mChargingPulseTick = this::onChargingPulseTick;
     private float mChargingDisplayPct = 0f;
     private ValueAnimator mChargingLevelAnim = null;
 
@@ -167,13 +198,45 @@ public final class CutoutRingView extends View {
     private boolean sCfgMusicClockwise = true;
     private int sCfgMusicColor = 0xFF9C27B0;
 
+    private final DisplayManager.DisplayListener mDisplayListener =
+            new DisplayManager.DisplayListener() {
+                @Override
+                public void onDisplayAdded(int displayId) {}
+
+                @Override
+                public void onDisplayRemoved(int displayId) {}
+
+                @Override
+                public void onDisplayChanged(int displayId) {
+                    if (displayId == Display.DEFAULT_DISPLAY) refreshDisplay();
+                }
+            };
+
     public CutoutRingView(Context ctx) {
         super(ctx);
+        mDisplayManager = ctx.getSystemService(DisplayManager.class);
+        mDefaultDisplay = mDisplayManager.getDisplay(Display.DEFAULT_DISPLAY);
         mDp = ctx.getResources().getDisplayMetrics().density;
         mAnim = new OverlayAnimationHelper(this);
         mRenderer = new CircleRingRenderer();
         mBadge = new CountBadgePainter(mDp);
         initPaints();
+        refreshDisplay();
+    }
+
+    public Rect getWindowBounds() {
+        return mWindowBounds;
+    }
+
+    public void setWindowBoundsListener(Consumer<Rect> listener) {
+        mWindowBoundsListener = listener;
+    }
+
+    public void setDozing(boolean dozing) {
+        if (mDozing == dozing) return;
+        mDozing = dozing;
+        updateChargingPulse();
+        invalidate();
     }
 
     public void applySettings(CutoutProgressSettings s) {
@@ -253,6 +316,7 @@ public final class CutoutRingView extends View {
         sCfgMusicClockwise = clockwise;
         sCfgMusicColor = color;
         refreshMusicPaint();
+        updateWindowBounds();
         invalidate();
     }
 
@@ -336,10 +400,12 @@ public final class CutoutRingView extends View {
         paint.setShader(null);
     }
 
-    public void setChargingState(boolean charging, int batteryPct) {
+    public void setChargingState(boolean charging, int batteryPct, boolean full) {
+        if (mIsCharging == charging && mBatteryPct == batteryPct && mBatteryFull == full) return;
         boolean wasCharging = mIsCharging;
         mIsCharging = charging;
         mBatteryPct = batteryPct;
+        mBatteryFull = full;
 
         if (!charging) {
             stopChargingAnimations();
@@ -352,14 +418,11 @@ public final class CutoutRingView extends View {
         }
 
         animateChargingLevelTo(batteryPct);
-
-        if (mChargingPulseEnabled && sCfgChargingPulse && mChargingPulseAnim == null) {
-            startChargingPulse();
-        }
         invalidate();
     }
 
     public void setBatteryIndicatorState(boolean active, int batteryPct) {
+        if (mIsBatteryIndicatorActive == active && mBatteryIndicatorPct == batteryPct) return;
         boolean wasActive = mIsBatteryIndicatorActive;
         mIsBatteryIndicatorActive = active;
         mBatteryIndicatorPct = batteryPct;
@@ -379,13 +442,10 @@ public final class CutoutRingView extends View {
     }
 
     public void setChargingPulseEnabled(boolean enabled) {
+        if (mChargingPulseEnabled == enabled && sCfgChargingPulse == enabled) return;
         mChargingPulseEnabled = enabled;
         sCfgChargingPulse = enabled;
-        if (!enabled) {
-            stopChargingPulse();
-        } else if (mIsCharging && mChargingPulseAnim == null) {
-            startChargingPulse();
-        }
+        invalidate();
     }
 
     private void animateChargingLevelTo(int targetPct) {
@@ -409,26 +469,60 @@ public final class CutoutRingView extends View {
         mChargingLevelAnim.start();
     }
 
+    private boolean isOtherRingActive() {
+        return mProgress != 0
+                || mPendingFinish != null
+                || mAnim.isFinishAnimating
+                || mAnim.isErrorAnimating
+                || mAnim.isGeometryPreviewActive()
+                || mAnim.isDynamicPreviewActive();
+    }
+
+    private boolean shouldPulseCharging() {
+        return mIsCharging && !mBatteryFull
+                && sCfgChargingRing && mChargingPulseEnabled && sCfgChargingPulse
+                && mDisplayOn && !mDozing
+                && isAttachedToWindow()
+                && !isOtherRingActive()
+                && (mChargingPulseRunning || !isChargingLevelAnimating())
+                && ValueAnimator.areAnimatorsEnabled();
+    }
+
+    private boolean isChargingLevelAnimating() {
+        return mChargingLevelAnim != null && mChargingLevelAnim.isRunning();
+    }
+
+    private void updateChargingPulse() {
+        boolean shouldPulse = shouldPulseCharging();
+        if (shouldPulse == mChargingPulseRunning) return;
+        if (shouldPulse) {
+            startChargingPulse();
+        } else {
+            stopChargingPulse();
+        }
+    }
+
     private void startChargingPulse() {
-        stopChargingPulse();
-        mChargingPulseAnim = ValueAnimator.ofFloat(0f, 1f);
-        mChargingPulseAnim.setDuration(CHARGING_PULSE_DURATION_MS);
-        mChargingPulseAnim.setRepeatCount(ValueAnimator.INFINITE);
-        mChargingPulseAnim.setRepeatMode(ValueAnimator.REVERSE);
-        mChargingPulseAnim.setInterpolator(new LinearInterpolator());
-        mChargingPulseAnim.setStartDelay(0);
-        mChargingPulseAnim.addUpdateListener(a -> {
-            mChargingPulsePhase = (float) a.getAnimatedValue();
-            invalidate();
-        });
-        mChargingPulseAnim.start();
+        mChargingPulseRunning = true;
+        mChargingPulsePhase = 1f;
+        mChargingPulseStartMs = AnimationUtils.currentAnimationTimeMillis()
+                - CHARGING_PULSE_DURATION_MS;
+        postOnAnimationDelayed(mChargingPulseTick, CHARGING_PULSE_FRAME_DELAY_MS);
+    }
+
+    private void onChargingPulseTick() {
+        if (!mChargingPulseRunning) return;
+        long elapsed = AnimationUtils.currentAnimationTimeMillis() - mChargingPulseStartMs;
+        float phase = (elapsed % (2L * CHARGING_PULSE_DURATION_MS))
+                / (float) CHARGING_PULSE_DURATION_MS;
+        mChargingPulsePhase = phase <= 1f ? phase : 2f - phase;
+        invalidate();
+        postOnAnimationDelayed(mChargingPulseTick, CHARGING_PULSE_FRAME_DELAY_MS);
     }
 
     private void stopChargingPulse() {
-        if (mChargingPulseAnim != null) {
-            mChargingPulseAnim.cancel();
-            mChargingPulseAnim = null;
-        }
+        removeCallbacks(mChargingPulseTick);
+        mChargingPulseRunning = false;
         mChargingPulsePhase = 0f;
     }
 
@@ -537,12 +631,16 @@ public final class CutoutRingView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        refreshDensity();
+        mDisplayManager.registerDisplayListener(mDisplayListener, getHandler(),
+                DisplayManager.EVENT_TYPE_DISPLAY_CHANGED
+                        | DisplayManager.EVENT_TYPE_DISPLAY_STATE);
+        refreshMetrics();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        mDisplayManager.unregisterDisplayListener(mDisplayListener);
         removeCallbacks(mBurnInHide);
         mAnim.cancelGeometryPreview();
         if (mAnim.isDynamicPreviewActive()) {
@@ -556,18 +654,21 @@ public final class CutoutRingView extends View {
     @Override
     protected void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        refreshDensity();
+        refreshMetrics();
     }
 
-    private void refreshDensity() {
+    public void refreshMetrics() {
         mDp = getResources().getDisplayMetrics().density;
         refreshPaints();
         refreshMusicPaint();
+        refreshDisplay();
+        updateWindowBounds();
         invalidate();
     }
 
     public void onThemeChanged() {
         refreshPaints();
+        updateWindowBounds();
         invalidate();
     }
 
@@ -575,12 +676,36 @@ public final class CutoutRingView extends View {
         mAnim.startError(() -> setProgress(0));
     }
 
-    @Override
-    public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+    private void refreshDisplay() {
+        mDefaultDisplay.getDisplayInfo(mDisplayInfo);
+
+        boolean displayOn = Display.isOnState(mDisplayInfo.state);
+        if (mDisplayOn != displayOn) {
+            mDisplayOn = displayOn;
+            updateChargingPulse();
+            invalidate();
+        }
+
+        if (mHasCutout
+                && mDisplayWidth == mDisplayInfo.logicalWidth
+                && mDisplayHeight == mDisplayInfo.logicalHeight
+                && mDisplayRotation == mDisplayInfo.rotation
+                && mDisplayDensity == mDp
+                && Objects.equals(mDisplayCutout, mDisplayInfo.displayCutout)) {
+            return;
+        }
+        mDisplayWidth = mDisplayInfo.logicalWidth;
+        mDisplayHeight = mDisplayInfo.logicalHeight;
+        mDisplayRotation = mDisplayInfo.rotation;
+        mDisplayDensity = mDp;
+        mDisplayCutout = mDisplayInfo.displayCutout;
+        rebuildCutoutPath(mDisplayCutout);
+    }
+
+    private void rebuildCutoutPath(DisplayCutout cutout) {
         mCutoutPath.reset();
         mHasCutout = false;
 
-        DisplayCutout cutout = insets.getDisplayCutout();
         if (cutout != null) {
             Path native31 = null;
             try { native31 = cutout.getCutoutPath(); } catch (NoSuchMethodError ignored) {}
@@ -599,7 +724,7 @@ public final class CutoutRingView extends View {
         }
 
         if (!mHasCutout) {
-            float cx = getResources().getDisplayMetrics().widthPixels / 2f;
+            float cx = mDisplayWidth / 2f;
             float radius = 15f * mDp;
             mCutoutPath.addCircle(cx, radius * 2f, radius, Path.Direction.CW);
             mHasCutout = true;
@@ -609,8 +734,69 @@ public final class CutoutRingView extends View {
         mRainbowCx = Float.NaN;
 
         recalcScaledPath();
+        updateWindowBounds();
         invalidate();
-        return super.onApplyWindowInsets(insets);
+    }
+
+    private void updateWindowBounds() {
+        computeContentBounds();
+        mContentBounds.roundOut(mTmpWindowBounds);
+        if (!mTmpWindowBounds.intersect(0, 0, mDisplayWidth, mDisplayHeight)) {
+            mTmpWindowBounds.set(0, 0, 1, 1);
+        }
+        if (mTmpWindowBounds.equals(mWindowBounds)) return;
+        mWindowBounds.set(mTmpWindowBounds);
+        if (mWindowBoundsListener != null) mWindowBoundsListener.accept(mWindowBounds);
+        invalidate();
+    }
+
+    private void computeContentBounds() {
+        computeArcBounds();
+
+        float stroke = Math.max(sCfgStrokeDp * ERROR_STROKE_SCALE, sCfgMusicStrokeDp) * mDp;
+        float glow = sCfgGlowEnabled ? sCfgGlowRadiusDp * mDp * GLOW_EXTENT_SCALE : 0f;
+        float outset = stroke / 2f + glow;
+        mContentBounds.set(mArcBounds);
+        mContentBounds.inset(-outset, -outset);
+
+        float pad = 4f * mDp;
+        if (sCfgPct) {
+            float textW = mPercentPaint.measureText(WIDEST_PERCENT_TEXT);
+            float[] pos = labelXY(sCfgPctPos, pad, mPercentPaint.getTextSize(), textW);
+            addTextBounds(pos[0] + sCfgPctOffXDp * mDp - textW / 2f,
+                    pos[1] + sCfgPctOffYDp * mDp, textW, mPercentPaint);
+        }
+        if (sCfgFname) {
+            float maxW = Math.max(1, sCfgFnameMaxChars) * mFilenamePaint.getTextSize();
+            float[] pos = labelXY(sCfgFnamePos, pad, mFilenamePaint.getTextSize(), null);
+            addTextBounds(pos[0] + sCfgFnameOffXDp * mDp,
+                    pos[1] + sCfgFnameOffYDp * mDp, maxW, mFilenamePaint);
+        }
+
+        mScaledPath.computeBounds(mTmpBounds, true);
+        float pivotX = mTmpBounds.centerX();
+        float pivotY = mTmpBounds.centerY();
+        if (sCfgShowBadge) {
+            mBadge.getMaxBounds(mTmpBounds,
+                    pivotX + sCfgBadgeOffXDp * mDp,
+                    mTmpBounds.bottom + 4f * mDp + sCfgBadgeOffYDp * mDp);
+            mContentBounds.union(mTmpBounds);
+        }
+
+        float scale = OverlayAnimationHelper.MAX_DISPLAY_SCALE;
+        mTmpBounds.set(
+                pivotX + (mContentBounds.left - pivotX) * scale,
+                pivotY + (mContentBounds.top - pivotY) * scale,
+                pivotX + (mContentBounds.right - pivotX) * scale,
+                pivotY + (mContentBounds.bottom - pivotY) * scale);
+        mContentBounds.union(mTmpBounds);
+        mContentBounds.inset(-BOUNDS_MARGIN_PX, -BOUNDS_MARGIN_PX);
+    }
+
+    private void addTextBounds(float left, float baseline, float width, TextPaint paint) {
+        Paint.FontMetrics fm = paint.getFontMetrics();
+        mTmpBounds.set(left, baseline + fm.top, left + width, baseline + fm.bottom);
+        mContentBounds.union(mTmpBounds);
     }
 
     private void recalcScaledPath() {
@@ -625,7 +811,10 @@ public final class CutoutRingView extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
+        updateChargingPulse();
         if (!mHasCutout) return;
+
+        canvas.translate(-mWindowBounds.left, -mWindowBounds.top);
 
         if (mAnim.isErrorAnimating) {
             computeArcBounds();
@@ -663,7 +852,7 @@ public final class CutoutRingView extends View {
 
         if (!shouldDraw) {
             if (showCharging) {
-                drawChargingRing(canvas);
+                if (!mDozing) drawChargingRing(canvas);
             } else if (showBatteryIndicator) {
                 drawBatteryIndicatorRing(canvas);
             } else if (showMusicRing) {
@@ -769,7 +958,7 @@ public final class CutoutRingView extends View {
         int levelColor = chargingColor(mChargingDisplayPct);
         applyStroke(mChargingPaint, levelColor, sCfgStrokeDp * mDp, baseAlpha);
 
-        if (mChargingPulseEnabled && sCfgChargingPulse && mChargingPulseAnim != null) {
+        if (mChargingPulseRunning) {
             float drawFraction = mChargingPulsePhase * (mChargingDisplayPct / 100f);
             drawSymmetricArc(canvas, drawFraction, mChargingPaint);
         } else {
@@ -900,8 +1089,7 @@ public final class CutoutRingView extends View {
     }
 
     private void rotateOffset(float dx, float dy) {
-        int rot = getDisplay() != null ? getDisplay().getRotation() : Surface.ROTATION_0;
-        switch (rot) {
+        switch (mDisplayRotation) {
             case Surface.ROTATION_90: mOffsetPxX = dy * mDp; mOffsetPxY = -dx * mDp; break;
             case Surface.ROTATION_180: mOffsetPxX = -dx * mDp; mOffsetPxY = -dy * mDp; break;
             case Surface.ROTATION_270: mOffsetPxX = -dy * mDp; mOffsetPxY = dx * mDp; break;
@@ -950,8 +1138,8 @@ public final class CutoutRingView extends View {
         mRingPaint.setShadowLayer(
                 sCfgGlowEnabled ? sCfgGlowRadiusDp * mDp : 0f,
                 0f, 0f, baseColor);
-        applyStroke(mShinePaint, sCfgFlashColor, stroke * 1.2f, 255);
-        applyStroke(mErrorPaint, sCfgErrorColor, stroke * 1.5f, 255);
+        applyStroke(mShinePaint, sCfgFlashColor, stroke * SHINE_STROKE_SCALE, 255);
+        applyStroke(mErrorPaint, sCfgErrorColor, stroke * ERROR_STROKE_SCALE, 255);
         applyStroke(mBgPaint, sCfgBgColor, stroke, sCfgBgOpacity * 255 / 100);
         applyStroke(mChargingPaint, baseColor, stroke, sCfgOpacity * 255 / 100);
 

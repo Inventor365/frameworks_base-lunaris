@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.android.internal.util.lunaris.LunarisBarSettings
 import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipId
+import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupContentModel
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
@@ -82,6 +83,7 @@ internal fun LunarisBarPopupMotion(
     allowOutsideInteraction: Boolean = false,
     notificationChipId: PopupChipId? = null,
     chipId: PopupChipId? = notificationChipId,
+    popupContent: PopupContentModel? = null,
     compactOrigin: Boolean = false,
     onNotificationSwipeDismiss: () -> Unit = {},
     onNotificationTouchChanged: (Boolean) -> Unit = {},
@@ -90,6 +92,22 @@ internal fun LunarisBarPopupMotion(
 ) {
     val state = LocalLunarisBarState.current
     val notification = notificationChipId != null
+    if (chipId != null && !notification && state.morphs(popupContent)) {
+        LunarisBarMorphPopup(
+            isVisible = isVisible,
+            chipBoundsInScreen = chipBoundsInScreen,
+            topInsetPx = topInsetPx,
+            onDismissRequest = onDismissRequest,
+            onHidden = onHidden,
+            fastEnter = fastEnter,
+            popupContent = popupContent,
+            chipId = chipId,
+            compactOrigin = compactOrigin,
+            secondaryContent = secondaryContent,
+            content = content,
+        )
+        return
+    }
     val swipe =
         rememberNotificationPopupSwipe(
             notificationChipId,
@@ -107,6 +125,8 @@ internal fun LunarisBarPopupMotion(
             fastEnter,
             useRedesignedMediaBackground,
             allowOutsideInteraction,
+            popupContent = popupContent,
+            chipId = chipId,
             secondaryContent = secondaryContent,
             swipe = swipe,
             content = content,
@@ -129,6 +149,8 @@ internal fun LunarisBarPopupMotion(
             fastEnter = fastEnter,
             useRedesignedMediaBackground = useRedesignedMediaBackground,
             allowOutsideInteraction = allowOutsideInteraction,
+            popupContent = popupContent,
+            chipId = chipId,
             secondaryContent = secondaryContent,
             swipe = swipe,
             content = content,
@@ -174,13 +196,15 @@ internal fun LunarisBarPopupMotion(
             contentSize.width > 0 &&
             contentSize.height > 0 &&
             (!notification || (chipBoundsInScreen != null && !chipBoundsInScreen.isEmpty))
+    val targetRadiusDp = lunarisBarExpandedRadiusDp(settings, popupContent, chipId)
     val originRadius =
         if (original && compactOrigin) origin.height / 2f
-        else with(density) { minOf(settings.cornerRadius.dp.toPx(), origin.height / 2f) }
+        else with(density) { minOf(targetRadiusDp.toPx(), origin.height / 2f) }
     val targetRadius =
-        if (settings.expandedShape == 0)
-            minOf(with(density) { 48.dp.toPx() }, minOf(contentSize.width, contentSize.height) / 2f)
-        else with(density) { settings.cornerRadius.dp.toPx() }
+        minOf(
+            with(density) { targetRadiusDp.toPx() },
+            minOf(contentSize.width, contentSize.height) / 2f,
+        )
     val originRoundness = if (compactOrigin) 1f else 0f
     val destination =
         Rect(targetLeft, targetTop, targetLeft + contentSize.width, targetTop + contentSize.height)
@@ -196,8 +220,10 @@ internal fun LunarisBarPopupMotion(
         original,
         if (original) origin else null,
         if (original) destination else null,
+        if (original) settings.isCustomRadius else null,
         if (original) settings.expandedShape else null,
         if (original) settings.cornerRadius else null,
+        if (original) targetRadiusDp else null,
         if (original) compactOrigin else null,
     ) {
         if (!ready) {
@@ -287,7 +313,7 @@ internal fun LunarisBarPopupMotion(
                 launch {
                     geometry.roundness.animateTo(
                         if (isVisible) {
-                            if (settings.expandedShape == 2) 0f else 1f
+                            if (settings.isCustomRadius && settings.expandedShape == 2) 0f else 1f
                         } else originRoundness,
                         lunarisBarOriginalSpring(settings, 430f, 1f),
                     )
@@ -513,11 +539,12 @@ internal fun LunarisBarPopupMotion(
     val shape =
         if (original)
             LunarisBarOriginalShape(radius, originalGeometry?.roundness?.value ?: originRoundness)
-        else if (settings.expandedShape == 2) LunarisBarSquircle(radius)
+        else if (settings.isCustomRadius && settings.expandedShape == 2) LunarisBarSquircle(radius)
         else androidx.compose.foundation.shape.RoundedCornerShape(radius)
     Layout(
         modifier =
             Modifier.fillMaxSize()
+                .lunarisBarDepth(radius, alpha = { surfaceAlpha * heightFraction }) { frame }
                 .onGloballyPositioned {
                     val location = IntArray(2)
                     view.getLocationOnScreen(location)

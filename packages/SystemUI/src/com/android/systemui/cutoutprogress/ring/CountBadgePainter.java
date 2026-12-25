@@ -33,6 +33,7 @@ public final class CountBadgePainter {
     private static final float BRIGHTEN_AMOUNT = 0.80f;
     private static final float LIGHT_THRESHOLD = 0.40f;
     private static final int BG_ALPHA = 230;
+    private static final String WIDEST_COUNT_TEXT = "9999";
 
     private float mDp;
     private final Paint mBgPaint;
@@ -87,6 +88,13 @@ public final class CountBadgePainter {
         Paint.FontMetrics fm = mTextPaint.getFontMetrics();
         float textY = mRect.centerY() - (fm.ascent + fm.descent) / 2f;
         canvas.drawText(mLastText, cx, textY, mTextPaint);
+    }
+
+    public void getMaxBounds(RectF out, float cx, float topY) {
+        float textW = mTextPaint.measureText(WIDEST_COUNT_TEXT);
+        float width = Math.max(textW + H_PAD_DP * mDp * 2f, MIN_WIDTH_DP * mDp);
+        float height = mTextPaint.getTextSize() + V_PAD_DP * mDp * 2f;
+        out.set(cx - width / 2f, topY, cx + width / 2f, topY + height);
     }
 
     private static int darken(int color, float fraction) {

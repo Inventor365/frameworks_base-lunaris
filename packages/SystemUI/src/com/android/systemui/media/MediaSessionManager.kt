@@ -18,14 +18,27 @@ package com.android.systemui.media
 import android.graphics.drawable.Drawable
 import android.media.MediaMetadata
 import android.media.session.PlaybackState
+import android.os.Process
 import com.android.systemui.util.WeakListenerManager
 
 class MediaSessionManager private constructor() {
+
+    data class ArtworkSource(
+        val title: String = "",
+        val artist: String = "",
+        val album: String = "",
+        val uris: List<String> = emptyList(),
+        val userId: Int = -1,
+        val appUid: Int = Process.INVALID_UID,
+        val packageName: String = "",
+    )
 
     interface MediaDataListener {
         fun onPlaybackStateChanged(state: Int) {}
 
         fun onAlbumArtChanged(drawable: Drawable?) {}
+
+        fun onArtworkSourceChanged(source: ArtworkSource?) {}
 
         fun onAppIconChanged(drawable: Drawable) {}
 
@@ -39,6 +52,8 @@ class MediaSessionManager private constructor() {
     @Volatile private var currentPlaybackState: Int = PlaybackState.STATE_NONE
 
     @Volatile private var currentAlbumArt: Drawable? = null
+
+    @Volatile private var currentArtworkSource: ArtworkSource? = null
 
     @Volatile private var currentAppIcon: Drawable? = null
 
@@ -58,6 +73,7 @@ class MediaSessionManager private constructor() {
             if (it === listener) {
                 it.onPlaybackStateChanged(currentPlaybackState)
                 it.onMetadataChanged(trackTitle, artist)
+                it.onArtworkSourceChanged(currentArtworkSource)
                 it.onAlbumArtChanged(currentAlbumArt)
                 currentAppIcon?.let { icon -> it.onAppIconChanged(icon) }
                 currentMediaColor?.let { color -> it.onMediaColorsChanged(color) }
@@ -78,6 +94,12 @@ class MediaSessionManager private constructor() {
         if (currentAlbumArt === drawable) return
         currentAlbumArt = drawable
         listenerManager.notifyOnBackground { it.onAlbumArtChanged(drawable) }
+    }
+
+    fun onArtworkSourceChanged(source: ArtworkSource?) {
+        if (currentArtworkSource == source) return
+        currentArtworkSource = source
+        listenerManager.notifyOnBackground { it.onArtworkSourceChanged(source) }
     }
 
     fun onAppIconChanged(drawable: Drawable) {

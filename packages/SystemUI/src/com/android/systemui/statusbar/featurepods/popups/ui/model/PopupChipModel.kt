@@ -16,12 +16,15 @@
 
 package com.android.systemui.statusbar.featurepods.popups.ui.model
 
+import android.graphics.drawable.Drawable
 import com.android.internal.util.lunaris.LunarisBarSettings
 import com.android.systemui.common.shared.model.Icon
 import com.android.systemui.haptics.slider.compose.ui.SliderHapticsViewModel
+import com.android.systemui.islandevents.model.LiveActivityInfo
 import com.android.systemui.media.controls.shared.MediaSeekBarStyle
 import com.android.systemui.statusbar.featurepods.alarm.shared.model.AlarmPopupModel
 import com.android.systemui.statusbar.featurepods.flashlight.shared.model.FlashlightPopupModel
+import com.android.systemui.statusbar.featurepods.info.shared.model.InfoModel
 import com.android.systemui.statusbar.featurepods.livescore.shared.model.LiveScoreChipModel
 import com.android.systemui.statusbar.featurepods.media.shared.model.MediaControlChipModel
 import com.android.systemui.statusbar.featurepods.screenrecord.shared.model.ScreenRecordPopupModel
@@ -35,6 +38,8 @@ sealed class PopupChipId(val value: String) {
     data class Utility(val cardId: String) : PopupChipId("Utility:$cardId")
 
     data class SystemEvent(val eventId: String) : PopupChipId("SystemEvent:$eventId")
+
+    data class Info(val infoId: String) : PopupChipId("Info:$infoId")
 
     data object MediaControl : PopupChipId("MediaControl")
 
@@ -80,6 +85,13 @@ data class BluetoothBatteryModel(
 
 data class ChargingDetailModel(val label: String, val value: String, val unit: String)
 
+data class RecentAppModel(
+    val label: String,
+    val icon: Drawable?,
+    val onOpen: () -> Unit,
+    val onClose: () -> Unit,
+)
+
 data class NotificationReplyModel(
     val label: String,
     val isAvailable: () -> Boolean = { true },
@@ -89,6 +101,12 @@ data class NotificationReplyModel(
 /** Rich popup contents associated with a status bar chip. */
 sealed interface PopupContentModel {
     data class Utility(val card: LunarisBarSettings.Card) : PopupContentModel
+
+    data class Info(
+        val model: InfoModel,
+        val onOpen: (() -> Unit)? = null,
+        val onDismissAlert: (() -> Unit)? = null,
+    ) : PopupContentModel
 
     data class SystemEvent(
         val kind: SystemEventKind,
@@ -113,6 +131,21 @@ sealed interface PopupContentModel {
         val chargingDetails: List<ChargingDetailModel> = emptyList(),
         val appIcon: Icon? = null,
         val reply: NotificationReplyModel? = null,
+        val recordingStartTimeMs: Long? = null,
+        val recordingPausedDurationMs: Long = 0L,
+        val recordingPausedAtMs: Long? = null,
+        val live: LiveActivityInfo? = null,
+        val ringerMode: Int? = null,
+        val isFingerprintUnlock: Boolean = false,
+        val callPhoneNumber: String? = null,
+        val callContactUri: String? = null,
+        val callHasRealPhoto: Boolean = false,
+        val callHasCallerImage: Boolean = false,
+        val callRecordingActive: Boolean = false,
+        val callAudioRoute: Int? = null,
+        val callAudioMuted: Boolean? = null,
+        val isConnectAnimation: Boolean = false,
+        val recentApps: List<RecentAppModel> = emptyList(),
     ) : PopupContentModel
 
     data object None : PopupContentModel
@@ -140,6 +173,70 @@ sealed interface PopupContentModel {
 internal val PopupContentModel.isNotificationPopup: Boolean
     get() = this is PopupContentModel.SystemEvent && kind == SystemEventKind.Notification
 
+internal val PopupContentModel.isConnectPopup: Boolean
+    get() = this is PopupContentModel.SystemEvent && isConnectAnimation
+
+internal val PopupContentModel.isRecentAppsPopup: Boolean
+    get() = this is PopupContentModel.SystemEvent && kind == SystemEventKind.RecentApps
+
+internal val PopupContentModel.isAmbientPopup: Boolean
+    get() = isRecentAppsPopup || (this is PopupContentModel.Info && model.isAmbient)
+
+internal val PopupChipModel.Shown.dismissalKey: Any?
+    get() =
+        when (val content = popupContent) {
+            PopupContentModel.None -> null
+            is PopupContentModel.Utility ->
+                content.card.takeUnless { it.id == LUNARIS_BAR_HOME_CARD_ID }
+            is PopupContentModel.Info ->
+                when (val info = content.model) {
+                    is InfoModel.Weather -> info.condition
+                    is InfoModel.Calendar -> info
+                    is InfoModel.WeatherAlert,
+                    is InfoModel.Steps -> info.id
+                }
+            is PopupContentModel.Media ->
+                listOf(
+                    content.model.packageName,
+                    content.model.sourceUserId,
+                    content.model.songName?.toString(),
+                    content.model.artistName?.toString(),
+                )
+            is PopupContentModel.Alarm -> content.model.triggerTimeMs
+            is PopupContentModel.LiveScore -> content.model.key
+            is PopupContentModel.ScreenRecord,
+            is PopupContentModel.Flashlight,
+            is PopupContentModel.Stopwatch -> chipId
+            is PopupContentModel.SystemEvent ->
+                when (content.kind) {
+                    SystemEventKind.Notification,
+                    SystemEventKind.Unlock -> autoPopupRequest
+                    SystemEventKind.Bluetooth -> content.title
+                    SystemEventKind.NowPlaying -> content.title to content.text
+                    SystemEventKind.Ringer -> content.ringerMode
+                    SystemEventKind.Timer -> content.timerOriginalDurationMs
+                    SystemEventKind.Ongoing -> chipId to content.live?.content?.stage
+                    SystemEventKind.Charging,
+                    SystemEventKind.Hotspot,
+                    SystemEventKind.Vpn,
+                    SystemEventKind.Dnd,
+                    SystemEventKind.Call,
+                    SystemEventKind.Recording,
+                    SystemEventKind.RecentApps -> chipId
+                }
+        }
+
+internal val PopupChipModel.Shown.isUrgent: Boolean
+    get() = requiresFullIsland && !popupContent.isNotificationPopup
+
+internal const val LUNARIS_BAR_HOME_CARD_ID = "lunarisbar_home"
+
+internal fun PopupChipModel.Shown.withoutCalendarEntries(): PopupChipModel.Shown {
+    val info = popupContent as? PopupContentModel.Info ?: return this
+    val calendar = info.model as? InfoModel.Calendar ?: return this
+    return copy(popupContent = info.copy(model = calendar.copy(entries = emptyList())))
+}
+
 /** Model for individual status bar popup chips. */
 sealed class PopupChipModel {
     abstract val logName: String
@@ -160,6 +257,7 @@ sealed class PopupChipModel {
         val isPopupShown: Boolean = false,
         val showPopup: () -> Unit = {},
         val hidePopup: () -> Unit = {},
+        val dismiss: () -> Unit = {},
         val hoverBehavior: HoverBehavior = HoverBehavior.None,
         val contentDescription: String? = null,
         val popupContent: PopupContentModel = PopupContentModel.None,

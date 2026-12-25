@@ -81,11 +81,15 @@ constructor(
         clockSizeHandle?.dispose()
         clockSizeHandle = null
         val overlay = freeformView ?: return
+        val container = infoWidgetsView
         var stockSmall = clockInteractor.clockSize.value == ClockSize.SMALL
         fun follow(animate: Boolean) {
             val fraction = clockSizeTracker.customClockFraction
-            if (fraction != null) overlay.setClockSmallFraction(fraction)
-            else overlay.setClockSmall(stockSmall, animate)
+            if (fraction != null) {
+                infoWidgetsController.setClockSmallFraction(container, fraction, animate)
+            } else {
+                infoWidgetsController.setClockSmall(container, stockSmall, animate)
+            }
         }
         val listener: (Float?) -> Unit = { follow(true) }
         clockSizeTracker.addListener(listener)

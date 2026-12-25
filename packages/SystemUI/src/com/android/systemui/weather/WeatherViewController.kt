@@ -16,8 +16,11 @@
 package com.android.systemui.weather
 
 import android.content.Context
+import android.database.ContentObserver
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.os.Handler
+import android.os.Looper
 import android.os.UserHandle
 import android.provider.Settings
 import android.view.View
@@ -29,9 +32,7 @@ import com.android.internal.util.lunaris.OmniJawsClient
 import com.android.systemui.Dependency
 import com.android.systemui.plugins.statusbar.StatusBarStateController
 import com.android.systemui.res.R
-
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
+import com.android.systemui.settings.UserTracker
 
 class WeatherViewController(
     private val context: Context,
@@ -42,7 +43,7 @@ class WeatherViewController(
 ) : OmniJawsClient.OmniJawsObserver {
 
     private var weatherInfo: OmniJawsClient.WeatherInfo? = null
-    private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
+    private var weatherSettings = getWeatherSettings()
 
     private var mDozing = false
     private val statusBarStateController: StatusBarStateController = Dependency.get(StatusBarStateController::class.java)
@@ -56,22 +57,28 @@ class WeatherViewController(
         }
     }
 
-    private val weatherSettingsFlow = flow {
-        var previousSettings: WeatherSettings? = null
-        while (true) {
-            val currentSettings = getWeatherSettings()
-            if (currentSettings != previousSettings) {
-                emit(currentSettings)
-                previousSettings = currentSettings
-            }
-            delay(5000)
+    private val userTracker: UserTracker = Dependency.get(UserTracker::class.java)
+
+    private val userTrackerCallback = object : UserTracker.Callback {
+        override fun onUserChanged(newUser: Int, userContext: Context) {
+            reloadWeatherSettings()
         }
-    }.stateIn(scope, SharingStarted.Eagerly, getWeatherSettings())
+    }
+
+    private val settingsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            reloadWeatherSettings()
+        }
+    }
 
     fun init() {
-        scope.launch {
-            weatherSettingsFlow.collectLatest { applyWeatherSettings(it) }
+        WEATHER_SETTING_URIS.forEach {
+            context.contentResolver.registerContentObserver(
+                it, false, settingsObserver, UserHandle.USER_ALL)
         }
+        userTracker.addCallback(userTrackerCallback, context.mainExecutor)
+        weatherSettings = getWeatherSettings()
+        applyWeatherSettings(weatherSettings)
         statusBarStateController.addCallback(statusBarStateListener)
         statusBarStateListener.onDozingChanged(statusBarStateController.isDozing())
     }
@@ -106,6 +113,13 @@ class WeatherViewController(
     private fun getSecureSetting(setting: String, defaultValue: Int = 0) =
         Settings.Secure.getIntForUser(context.contentResolver, setting, defaultValue, UserHandle.USER_CURRENT) != 0
 
+    private fun reloadWeatherSettings() {
+        val newSettings = getWeatherSettings()
+        if (newSettings == weatherSettings) return
+        weatherSettings = newSettings
+        applyWeatherSettings(newSettings)
+    }
+
     private fun applyWeatherSettings(settings: WeatherSettings) {
         if (!settings.weatherEnabled) {
             hideAllViews()
@@ -129,7 +143,7 @@ class WeatherViewController(
     }
 
     private fun updateWeather() {
-        val settings = weatherSettingsFlow.value
+        val settings = weatherSettings
 
         if (!settings.weatherEnabled) {
             hideAllViews()
@@ -176,7 +190,7 @@ class WeatherViewController(
     }
 
     private fun buildWeatherText(info: OmniJawsClient.WeatherInfo): String {
-        val settings = weatherSettingsFlow.value
+        val settings = weatherSettings
         val conditionText = getConditionText(info.condition.lowercase())
 
         val locationText = if (settings.showWeatherLocation) " • ${info.city}" else ""
@@ -199,7 +213,8 @@ class WeatherViewController(
     }
 
     fun removeObserver() {
-        scope.cancel()
+        context.contentResolver.unregisterContentObserver(settingsObserver)
+        userTracker.removeCallback(userTrackerCallback)
         OmniJawsClient.get().removeObserver(context, this)
         statusBarStateController.removeCallback(statusBarStateListener)
     }
@@ -222,6 +237,16 @@ class WeatherViewController(
         private const val LOCKSCREEN_WEATHER_HUMIDITY_INFO = "lockscreen_weather_humidity_info"
         const val CUSTOM_CLOCK_WEATHER = "custom_clock_weather"
         const val CUSTOM_CLOCK_WEATHER_CONDITION = "custom_clock_weather_condition"
+
+        private val WEATHER_SETTING_URIS = listOf(
+            Settings.System.getUriFor(LOCKSCREEN_WEATHER_ENABLED),
+            Settings.System.getUriFor(LOCKSCREEN_WEATHER_LOCATION),
+            Settings.System.getUriFor(LOCKSCREEN_WEATHER_TEXT),
+            Settings.System.getUriFor(LOCKSCREEN_WEATHER_WIND_INFO),
+            Settings.System.getUriFor(LOCKSCREEN_WEATHER_HUMIDITY_INFO),
+            Settings.Secure.getUriFor(CUSTOM_CLOCK_WEATHER),
+            Settings.Secure.getUriFor(CUSTOM_CLOCK_WEATHER_CONDITION),
+        )
 
         private val WEATHER_CONDITIONS = mapOf(
             "clouds" to R.string.weather_condition_clouds,

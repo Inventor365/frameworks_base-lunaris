@@ -213,11 +213,19 @@ constructor(
         }
     }
 
+    private fun isShownInDynamicIsland(
+        entry: NotificationEntry,
+        isPinnedByUser: Boolean = false,
+    ): Boolean =
+        dynamicIslandStateRepository.shouldSuppressCallHeadsUp(entry.sbn) ||
+            (!isPinnedByUser &&
+                dynamicIslandStateRepository.shouldSuppressNotificationHeadsUp(entry.sbn))
+
     private fun onHeadsUpViewBound(entry: NotificationEntry, isPinnedByUser: Boolean) {
-        if (dynamicIslandStateRepository.shouldSuppressCallHeadsUp(entry.sbn)) {
+        if (isShownInDynamicIsland(entry, isPinnedByUser)) {
             mEntriesBindingUntil.remove(entry.key)
             mHeadsUpViewBinder.unbindHeadsUpView(entry)
-            mNotifPromoter.invalidateList("call shown in Dynamic Island")
+            mNotifPromoter.invalidateList("shown in Dynamic Island")
             return
         }
         if (liquidIslandController.tryShow(entry, isPinnedByUser)) {
@@ -528,7 +536,7 @@ constructor(
     private fun handlePostedEntry(posted: PostedEntry, hunMutator: HunMutator, scenario: String) {
         mLogger.logPostedEntryWillEvaluate(posted, scenario)
 
-        if (dynamicIslandStateRepository.shouldSuppressCallHeadsUp(posted.entry.sbn)) {
+        if (isShownInDynamicIsland(posted.entry, posted.isPinnedByUser)) {
             cancelHeadsUpBind(posted.entry)
             if (mHeadsUpManager.isHeadsUpEntry(posted.key)) {
                 hunMutator.removeNotification(posted.key, true)
@@ -645,7 +653,7 @@ constructor(
                     mVisualInterruptionDecisionProvider
                         .makeAndLogHeadsUpDecision(entry)
                         .shouldInterrupt &&
-                        !dynamicIslandStateRepository.shouldSuppressCallHeadsUp(entry.sbn)
+                        !isShownInDynamicIsland(entry)
                 mPostedEntries[entry.key] =
                     PostedEntry(
                         entry,
@@ -671,7 +679,7 @@ constructor(
                     mVisualInterruptionDecisionProvider
                         .makeAndLogHeadsUpDecision(entry)
                         .shouldInterrupt &&
-                        !dynamicIslandStateRepository.shouldSuppressCallHeadsUp(entry.sbn)
+                        !isShownInDynamicIsland(entry)
                 val shouldHeadsUpAgain = shouldHunAgain(entry)
                 val isHeadsUpEntry = mHeadsUpManager.isHeadsUpEntry(entry.key)
                 val isBinding = isEntryBinding(entry)
@@ -831,7 +839,7 @@ constructor(
                     val decision =
                         mVisualInterruptionDecisionProvider.makeUnloggedHeadsUpDecision(entry)
                     val shouldHeadsUpEver = decision.shouldInterrupt &&
-                        !dynamicIslandStateRepository.shouldSuppressCallHeadsUp(entry.sbn)
+                        !isShownInDynamicIsland(entry)
                     val postedShouldHeadsUpEver =
                         mPostedEntries[entry.key]?.shouldHeadsUpEver ?: false
                     val shouldUpdateEntry = postedShouldHeadsUpEver != shouldHeadsUpEver

@@ -4006,6 +4006,7 @@
     the user tried to tap the shortcut or held it for too short a time. [CHAR LIMIT=32].
     -->
     <string name="keyguard_affordance_press_too_short">Touch &amp; hold shortcut</string>
+    <string name="keyguard_affordance_swipe_hint">Swipe shortcut</string>
 
     <!-- Text for education page of cancel button to hide the page. [CHAR_LIMIT=NONE] -->
     <string name="rear_display_bottom_sheet_cancel">Cancel</string>

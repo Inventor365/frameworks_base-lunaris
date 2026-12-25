@@ -71,6 +71,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.dimensionResource
@@ -417,6 +419,7 @@ internal fun MediaAction(
         is MediaActionModel.Action -> {
             val interactionSource = remember { MutableInteractionSource() }
             val enabled = interactive && action.onClick != null
+            val pressWave = rememberMediaPressWaveTrigger()
             Box(
                 contentAlignment = Alignment.Center,
                 modifier =
@@ -427,8 +430,9 @@ internal fun MediaAction(
                             indication = ripple(bounded = true, radius = 24.dp),
                             enabled = enabled,
                         ) {
-                            viewModel.runAction(action)
-                        },
+                            viewModel.runAction(action, pressWave)
+                        }
+                        .then(pressWave.modifier),
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -502,6 +506,23 @@ internal fun MediaAction(
                     .size(width = buttonWidth, height = buttonHeight)
             )
     }
+}
+
+internal class MediaPressWaveTrigger(private val state: MediaPressWaveState?) : () -> Unit {
+    private var coordinates: LayoutCoordinates? = null
+
+    val modifier: Modifier =
+        if (state == null) Modifier else Modifier.onPlaced { coordinates = it }
+
+    override fun invoke() {
+        state?.start(coordinates)
+    }
+}
+
+@Composable
+internal fun rememberMediaPressWaveTrigger(): MediaPressWaveTrigger {
+    val state = LocalMediaPressWave.current
+    return remember(state) { MediaPressWaveTrigger(state) }
 }
 
 @Composable

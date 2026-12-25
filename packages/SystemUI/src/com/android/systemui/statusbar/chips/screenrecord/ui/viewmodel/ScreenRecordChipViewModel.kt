@@ -18,6 +18,7 @@ package com.android.systemui.statusbar.chips.screenrecord.ui.viewmodel
 
 import android.app.ActivityManager
 import android.content.Context
+import android.text.format.DateUtils
 import androidx.annotation.DrawableRes
 import com.android.internal.jank.Cuj
 import com.android.systemui.animation.DialogCuj
@@ -35,6 +36,7 @@ import com.android.systemui.statusbar.chips.StatusBarChipsLog
 import com.android.systemui.statusbar.chips.mediaprojection.ui.view.EndMediaProjectionDialogHelper
 import com.android.systemui.statusbar.chips.screenrecord.domain.interactor.ScreenRecordChipInteractor
 import com.android.systemui.statusbar.chips.screenrecord.domain.model.ScreenRecordChipModel
+import com.android.systemui.statusbar.chips.screenrecord.domain.model.withRecordingStartTime
 import com.android.systemui.statusbar.chips.screenrecord.ui.view.EndScreenRecordingDialogDelegate
 import com.android.systemui.statusbar.chips.sharetoapp.ui.viewmodel.ShareToAppChipViewModel
 import com.android.systemui.statusbar.chips.ui.model.ColorsModel
@@ -44,7 +46,6 @@ import com.android.systemui.statusbar.chips.ui.viewmodel.OngoingActivityChipView
 import com.android.systemui.statusbar.chips.ui.viewmodel.OngoingActivityChipViewModel.Companion.createDialogLaunchOnClickCallback
 import com.android.systemui.statusbar.chips.ui.viewmodel.OngoingActivityChipViewModel.Companion.createDialogLaunchOnClickListener
 import com.android.systemui.statusbar.chips.uievents.StatusBarChipsUiEventLogger
-import com.android.systemui.util.kotlin.pairwise
 import com.android.systemui.util.time.SystemClock
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -71,78 +72,101 @@ constructor(
     private val instanceId = uiEventLogger.createNewInstanceId()
 
     /** A direct mapping from [ScreenRecordChipModel] to [OngoingActivityChipModel]. */
-    private val simpleChip =
-        interactor.screenRecordState
-            .map { state ->
-                when (state) {
-                    is ScreenRecordChipModel.DoingNothing -> OngoingActivityChipModel.Inactive()
-                    is ScreenRecordChipModel.Starting -> {
-                        OngoingActivityChipModel.Active(
-                            key = KEY,
-                            isImportantForPrivacy = true,
-                            content =
-                                OngoingActivityChipModel.Content.Countdown(
-                                    secondsUntilStarted =
-                                        state.millisUntilStarted.toCountdownSeconds()
-                                ),
-                            colors = ColorsModel.Red,
-                            instanceId = instanceId,
-                            icon = null,
-                            onClickListenerLegacy = null,
-                            clickBehavior = OngoingActivityChipModel.ClickBehavior.None,
-                        )
-                    }
-                    is ScreenRecordChipModel.Recording -> {
-                        OngoingActivityChipModel.Active(
-                            key = KEY,
-                            isImportantForPrivacy = true,
-                            icon =
-                                OngoingActivityChipModel.ChipIcon.SingleColorIcon(
-                                    Icon.Resource(
-                                        ICON,
-                                        ContentDescription.Resource(
-                                            R.string.screenrecord_ongoing_screen_only
-                                        ),
-                                    )
-                                ),
-                            content =
-                                OngoingActivityChipModel.Content.Timer(
-                                    startTimeMs = systemClock.elapsedRealtime()
-                                ),
-                            colors = ColorsModel.Red,
-                            onClickListenerLegacy =
-                                createDialogLaunchOnClickListener(
-                                    { context -> createDelegate(context, state.recordedTask) },
-                                    dialogTransitionAnimator,
-                                    DIALOG_CUJ,
-                                    key = KEY,
-                                    instanceId = instanceId,
-                                    uiEventLogger = uiEventLogger,
-                                    logger = logger,
-                                    tag = TAG,
-                                ),
-                            clickBehavior =
-                                OngoingActivityChipModel.ClickBehavior.ExpandAction(
-                                    createDialogLaunchOnClickCallback(
-                                        dialogDelegateCreator = { context ->
-                                            createDelegate(context, state.recordedTask)
-                                        },
-                                        dialogTransitionAnimator = dialogTransitionAnimator,
-                                        DIALOG_CUJ,
-                                        key = KEY,
-                                        instanceId = instanceId,
-                                        uiEventLogger = uiEventLogger,
-                                        logger = logger,
-                                        tag = TAG,
-                                    )
-                                ),
-                            instanceId = instanceId,
-                        )
-                    }
-                }
+    private fun createChip(
+        state: ScreenRecordChipModel,
+        startMs: Long,
+    ): OngoingActivityChipModel =
+        when (state) {
+            is ScreenRecordChipModel.DoingNothing -> OngoingActivityChipModel.Inactive()
+            is ScreenRecordChipModel.Starting -> {
+                OngoingActivityChipModel.Active(
+                    key = KEY,
+                    isImportantForPrivacy = true,
+                    content =
+                        OngoingActivityChipModel.Content.Countdown(
+                            secondsUntilStarted =
+                                state.millisUntilStarted.toCountdownSeconds()
+                        ),
+                    colors = ColorsModel.Red,
+                    instanceId = instanceId,
+                    icon = null,
+                    onClickListenerLegacy = null,
+                    clickBehavior = OngoingActivityChipModel.ClickBehavior.None,
+                )
             }
+            is ScreenRecordChipModel.Recording -> {
+                val pauseState = state.pauseState
+                OngoingActivityChipModel.Active(
+                    key = KEY,
+                    isImportantForPrivacy = true,
+                    icon =
+                        OngoingActivityChipModel.ChipIcon.SingleColorIcon(
+                            if (pauseState.isPaused) {
+                                Icon.Resource(
+                                    R.drawable.ic_screenrecord_pause,
+                                    ContentDescription.Resource(
+                                        R.string.screenrecord_paused
+                                    ),
+                                )
+                            } else {
+                                Icon.Resource(
+                                    ICON,
+                                    ContentDescription.Resource(
+                                        R.string.screenrecord_ongoing_screen_only
+                                    ),
+                                )
+                            }
+                        ),
+                    content =
+                        if (pauseState.isPaused) {
+                            val recordedMs =
+                                pauseState.activeTimeAt(systemClock.elapsedRealtime()) -
+                                    startMs
+                            OngoingActivityChipModel.Content.Text(
+                                DateUtils.formatElapsedTime(recordedMs / 1000)
+                            )
+                        } else {
+                            OngoingActivityChipModel.Content.Timer(
+                                startTimeMs = startMs + pauseState.totalPausedMs
+                            )
+                        },
+                    colors = ColorsModel.Red,
+                    onClickListenerLegacy =
+                        createDialogLaunchOnClickListener(
+                            { context -> createDelegate(context, state.recordedTask) },
+                            dialogTransitionAnimator,
+                            DIALOG_CUJ,
+                            key = KEY,
+                            instanceId = instanceId,
+                            uiEventLogger = uiEventLogger,
+                            logger = logger,
+                            tag = TAG,
+                        ),
+                    clickBehavior =
+                        OngoingActivityChipModel.ClickBehavior.ExpandAction(
+                            createDialogLaunchOnClickCallback(
+                                dialogDelegateCreator = { context ->
+                                    createDelegate(context, state.recordedTask)
+                                },
+                                dialogTransitionAnimator = dialogTransitionAnimator,
+                                DIALOG_CUJ,
+                                key = KEY,
+                                instanceId = instanceId,
+                                uiEventLogger = uiEventLogger,
+                                logger = logger,
+                                tag = TAG,
+                            )
+                        ),
+                    instanceId = instanceId,
+                )
+            }
+        }
+
+    private val stateWithStartTime: StateFlow<Pair<ScreenRecordChipModel, Long>> =
+        interactor.screenRecordState
+            .withRecordingStartTime(systemClock)
             // See b/347726238 for [SharingStarted.Lazily] reasoning.
-            .stateIn(scope, SharingStarted.Lazily, OngoingActivityChipModel.Inactive())
+            .stateIn(scope, SharingStarted.Lazily, ScreenRecordChipModel.DoingNothing to 0L)
 
     /**
      * The screen record chip to show that also ensures that the start time doesn't change once we
@@ -150,20 +174,8 @@ constructor(
      * could skip a second. See b/349620526.
      */
     private val chipWithConsistentTimer: StateFlow<OngoingActivityChipModel> =
-        simpleChip
-            .pairwise(initialValue = OngoingActivityChipModel.Inactive())
-            .map { (old, new) ->
-                if (
-                    old is OngoingActivityChipModel.Active &&
-                        old.content is OngoingActivityChipModel.Content.Timer &&
-                        new is OngoingActivityChipModel.Active &&
-                        new.content is OngoingActivityChipModel.Content.Timer
-                ) {
-                    new.copy(content = new.content.copy(startTimeMs = old.content.startTimeMs))
-                } else {
-                    new
-                }
-            }
+        stateWithStartTime
+            .map { (state, startMs) -> createChip(state, startMs) }
             // See b/347726238 for [SharingStarted.Lazily] reasoning.
             .stateIn(scope, SharingStarted.Lazily, OngoingActivityChipModel.Inactive())
 

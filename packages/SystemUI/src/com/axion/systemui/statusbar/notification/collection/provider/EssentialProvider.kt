@@ -16,10 +16,8 @@
 package com.axion.systemui.statusbar.notification.collection.provider
 
 import com.android.systemui.dagger.SysUISingleton
-import com.android.systemui.statusbar.notification.collection.GroupEntry
-import com.android.systemui.statusbar.notification.collection.ListEntry
 import com.android.systemui.statusbar.notification.collection.NotificationEntry
-import com.axion.systemui.statusbar.notification.EssentialNotification
+import com.axion.systemui.statusbar.notification.EssentialMatch
 import com.axion.systemui.statusbar.notification.EssentialNotificationManager
 import javax.inject.Inject
 
@@ -27,22 +25,17 @@ import javax.inject.Inject
 class EssentialProvider @Inject constructor(
     private val essentialNotificationManager: EssentialNotificationManager
 ) {
-    fun isNotificationEntryWithAtLeastOneEssentialChild(entry: ListEntry?): Boolean {
-        if (entry == null) return false
-        val representativeEntry = entry.representativeEntry ?: return false
-
-        if (entry is GroupEntry) {
-            for (child in entry.children) {
-                if (isEssentialNotification(child)) return true
-            }
-        }
-        return isEssentialNotification(representativeEntry)
+    fun addOnChangedListener(onChanged: () -> Unit) {
+        essentialNotificationManager.addOnEssentialPackagesChangedListener { onChanged() }
     }
 
-    fun isEssentialNotification(entry: NotificationEntry?): Boolean {
-        if (entry?.sbn == null) return false
-        val essentialNotification = EssentialNotification(entry.sbn, entry.channel, true)
-        essentialNotificationManager.inheritEssentialNotificationIfNeeded(essentialNotification)
-        return essentialNotificationManager.shouldAddEssentialNotification(essentialNotification)
+    fun getMatch(entry: NotificationEntry): EssentialMatch =
+        essentialNotificationManager.getMatch(entry.sbn, entry.ranking)
+
+    fun isEssentialNotification(entry: NotificationEntry?): Boolean =
+        entry != null && getMatch(entry) != EssentialMatch.NONE
+
+    fun onEntryRemoved(entry: NotificationEntry) {
+        essentialNotificationManager.onNotificationRemoved(entry.key)
     }
 }

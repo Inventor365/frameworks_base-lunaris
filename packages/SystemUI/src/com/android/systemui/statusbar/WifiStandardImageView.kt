@@ -28,21 +28,10 @@ class WifiStandardImageView @JvmOverloads constructor(
 ) : ImageView(context, attrs) {
 
     private var controller: WifiStandardViewController? = null
-    private lateinit var factory: WifiStandardViewController.Factory
 
     fun setFactory(factory: WifiStandardViewController.Factory) {
-        this.factory = factory
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
+        if (controller != null) return
         controller = factory.create(this).apply { init() }
-    }
-
-    override fun onDetachedFromWindow() {
-        controller?.destroy()
-        controller = null
-        super.onDetachedFromWindow()
     }
 
     fun updateView(wifiStandard: Int, enabled: Boolean) {

@@ -130,6 +130,7 @@ final class CoreSettingsObserver extends ContentObserver {
         sGlobalSettingToTypeMap.put(
                 Settings.Global.UPDATABLE_DRIVER_PRODUCTION_DENYLISTS, String.class);
         sGlobalSettingToTypeMap.put(Settings.Global.UPDATABLE_DRIVER_SPHAL_LIBRARIES, String.class);
+        sGlobalSettingToTypeMap.put(Settings.Global.GAME_VULKAN_DRIVERS, String.class);
         // add other global settings here...
 
         sDeviceConfigEntries.add(new DeviceConfigEntry<Boolean>(

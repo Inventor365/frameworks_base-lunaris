@@ -131,4 +131,14 @@ public class OptimizationManager {
         try { mService.cancelPerAppDexopt(); }
         catch (RemoteException e) { throw e.rethrowFromSystemServer(); }
     }
+
+    @NonNull public Bundle getDiagnostics(@NonNull String section) {
+        try { return mService.getDiagnostics(section); }
+        catch (RemoteException e) { throw e.rethrowFromSystemServer(); }
+    }
+
+    public void setProcessTracking(boolean enabled) {
+        try { mService.setProcessTracking(enabled); }
+        catch (RemoteException e) { throw e.rethrowFromSystemServer(); }
+    }
 }

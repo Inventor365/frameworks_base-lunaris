@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
+import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipId
+import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupContentModel
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -161,13 +163,24 @@ internal fun IslandPopupMorph(
     fastEnter: Boolean = false,
     useRedesignedMediaBackground: Boolean = false,
     allowOutsideInteraction: Boolean = false,
+    popupContent: PopupContentModel? = null,
+    chipId: PopupChipId? = null,
     secondaryContent: @Composable () -> Unit = {},
     swipe: NotificationPopupSwipe? = null,
     content: @Composable () -> Unit,
 ) {
     val settings = LocalLunarisBarState.current.settings
-    val blurNotification = swipe != null && settings.enabled("capsule_blur", false)
-    val popupShape = lunarisBarExpandedShape(settings)
+    val blurNotification = swipe != null && settings.isCapsuleBlur
+    val popupShape =
+        remember(
+            settings.isCustomRadius,
+            settings.expandedShape,
+            settings.cornerRadius,
+            popupContent,
+            chipId,
+        ) {
+            lunarisBarExpandedShape(settings, popupContent, chipId)
+        }
     val density = LocalDensity.current
     val view = LocalView.current
     val margin = with(density) { 12.dp.roundToPx() }
@@ -450,6 +463,12 @@ internal fun IslandPopupMorph(
                     view.getLocationOnScreen(screenLocation)
                     screenOffset = Offset(screenLocation[0].toFloat(), screenLocation[1].toFloat())
                 }
+                .lunarisBarDepth(
+                    radius = lunarisBarExpandedRadiusDp(settings, popupContent, chipId),
+                    alpha = { if (geometry != null) surfaceFade.value * expansion else 0f },
+                ) {
+                    frame
+                }
                 .drawBehind {
                     if (geometry != null) {
                         val pillBottom = origin.center.y + geometry.pillHeight.value / 2f
@@ -587,7 +606,11 @@ internal fun IslandPopupMorph(
         val secondaryHeight = if (secondary.height > 0) secondary.height + gap.roundToInt() else 0
         val windowHeight = constraints.constrainHeight(top + card.height + secondaryHeight + margin)
         rootSize = IntSize(constraints.maxWidth, windowHeight)
-        layout(rootSize.width, windowHeight) {
+        val depthHeight =
+            if (settings.isExpandedDepth) {
+                (LunarisBarDepthExtent.roundToPx() - margin).coerceAtLeast(0)
+            } else 0
+        layout(rootSize.width, constraints.constrainHeight(windowHeight + depthHeight)) {
             background.placeWithLayer(frame.left.roundToInt(), frame.top.roundToInt()) {
                 alpha = surfaceFade.value
             }

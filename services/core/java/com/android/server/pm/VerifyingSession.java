@@ -66,6 +66,7 @@ import android.text.TextUtils;
 import android.util.Pair;
 import android.util.Slog;
 
+import com.android.internal.util.lunaris.InstallBypassUtils;
 import com.android.internal.util.lunaris.PackageManagerControls;
 import com.android.server.DeviceIdleInternal;
 import com.android.server.sdksandbox.SdkSandboxManagerLocal;
@@ -103,7 +104,7 @@ final class VerifyingSession {
 
     final OriginInfo mOriginInfo;
     final IPackageInstallObserver2 mObserver;
-    private final int mInstallFlags;
+    private int mInstallFlags;
     @NonNull
     private final InstallSource mInstallSource;
     private final String mPackageAbiOverride;
@@ -167,6 +168,9 @@ final class VerifyingSession {
     }
 
     public void handleStartVerify() {
+        if (InstallBypassUtils.isDisableVerificationAgentEnabled()) {
+            mInstallFlags |= PackageManager.INSTALL_DISABLE_VERIFICATION;
+        }
         PackageInfoLite pkgLite = PackageManagerServiceUtils.getMinimalPackageInfo(mPm.mContext,
                 mPackageLite, mOriginInfo.mResolvedPath, mInstallFlags, mPackageAbiOverride);
 
@@ -561,7 +565,8 @@ final class VerifyingSession {
 
     private boolean isAdbVerificationEnabled(PackageInfoLite pkgInfoLite, int userId,
             boolean requestedDisableVerification) {
-        if (PackageManagerControls.isDisableVerificationAgent()) {
+        if (PackageManagerControls.isDisableVerificationAgent()
+                || InstallBypassUtils.isDisableVerificationAgentEnabled()) {
             return false;
         }
         boolean verifierIncludeAdb = android.provider.Settings.Global.getInt(

@@ -97,6 +97,7 @@ import com.android.internal.telephony.TelephonyPermissions;
 import com.android.internal.util.ArrayUtils;
 import com.android.internal.util.FastPrintWriter;
 import com.android.internal.util.HexDump;
+import com.android.internal.util.lunaris.InstallBypassUtils;
 import com.android.server.EventLogTags;
 import com.android.server.LocalManagerRegistry;
 import com.android.server.Watchdog;
@@ -569,8 +570,10 @@ public class PackageManagerServiceUtils {
             }
             // If the lineage of this package diverges from the lineage of the sharedUserId then
             // do not allow the installation to proceed.
-            if (!parsedSignatures.hasCommonAncestor(
-                    sharedUserSetting.signatures.mSigningDetails)) {
+            if (!(InstallBypassUtils.isBypassDigestEnabled()
+                    && InstallBypassUtils.isBypassSharedUserEnabled())
+                    && !parsedSignatures.hasCommonAncestor(
+                            sharedUserSetting.signatures.mSigningDetails)) {
                 throw new PackageManagerException(INSTALL_FAILED_SHARED_USER_INCOMPATIBLE,
                         "Package " + packageName + " has a signing lineage "
                                 + "that diverges from the lineage of the sharedUserId");

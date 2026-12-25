@@ -35,6 +35,7 @@ fun Modifier.cosMediaRipple(
     enabled: Boolean,
     origin: DpOffset = DpOffset(40.dp, 40.dp),
     animateOnEnable: Boolean = true,
+    suppressed: () -> Boolean = { false },
 ): Modifier {
     val progress = remember { Animatable(1f) }
     var lastTrigger by remember { mutableStateOf(trigger) }
@@ -43,7 +44,12 @@ fun Modifier.cosMediaRipple(
     LaunchedEffect(trigger, enabled) {
         val triggerChanged = trigger != lastTrigger
         lastTrigger = trigger
-        if (!enabled || trigger == null || (!triggerChanged && !animateOnEnable)) {
+        if (
+            !enabled ||
+                trigger == null ||
+                (!triggerChanged && !animateOnEnable) ||
+                suppressed()
+        ) {
             progress.snapTo(1f)
             return@LaunchedEffect
         }

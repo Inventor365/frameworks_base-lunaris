@@ -66,6 +66,10 @@ public final class BackgroundBlurDrawable extends Drawable {
     private float mCornerRadiusTR;
     private float mCornerRadiusBL;
     private float mCornerRadiusBR;
+    private float mLiquidRefraction;
+    private float mLiquidBevelWidth;
+    private float mLiquidChroma;
+    private float mLiquidEdgePower;
     private int mAlpha = 255;
     private boolean mUseDrawableAlphaForTint;
     private int mOriginalColor = Color.TRANSPARENT;
@@ -166,6 +170,29 @@ public final class BackgroundBlurDrawable extends Drawable {
 
     public static boolean supportsRenderNodeAlpha() {
         return true;
+    }
+
+    public static boolean supportsLiquidGlass() {
+        return true;
+    }
+
+    public void setLiquidGlass(float refractionPx, float bevelWidthPx, float chromatic,
+            float edgePower) {
+        final float refraction = Float.isFinite(refractionPx) ? Math.max(0f, refractionPx) : 0f;
+        final float bevel = Float.isFinite(bevelWidthPx) ? Math.max(0f, bevelWidthPx) : 0f;
+        final float chroma = Float.isFinite(chromatic) ? Math.max(0f, Math.min(1f, chromatic)) : 0f;
+        final float power = Float.isFinite(edgePower) ? Math.max(0f, edgePower) : 0f;
+        if (mLiquidRefraction != refraction
+                || mLiquidBevelWidth != bevel
+                || mLiquidChroma != chroma
+                || mLiquidEdgePower != power) {
+            mLiquidRefraction = refraction;
+            mLiquidBevelWidth = bevel;
+            mLiquidChroma = chroma;
+            mLiquidEdgePower = power;
+            invalidateSelf();
+            mAggregator.onBlurDrawableUpdated(this);
+        }
     }
 
     public void setColor(@ColorInt int color) {
@@ -354,8 +381,11 @@ public final class BackgroundBlurDrawable extends Drawable {
          */
         @UiThread
         void onBlurDrawableUpdated(BackgroundBlurDrawable drawable) {
+            final boolean hasLiquidGlass =
+                    drawable.mLiquidRefraction > 0f && drawable.mLiquidBevelWidth > 0f;
             final boolean shouldBeDrawn =
-                    drawable.mAlpha != 0 && drawable.mBlurRadius > 0 && drawable.mVisible;
+                    drawable.mAlpha != 0 && (drawable.mBlurRadius > 0 || hasLiquidGlass)
+                            && drawable.mVisible;
             final boolean isDrawn = mDrawables.contains(drawable);
             if (shouldBeDrawn) {
                 mHasUiUpdates = true;
@@ -528,6 +558,10 @@ public final class BackgroundBlurDrawable extends Drawable {
         public final float cornerRadiusTR;
         public final float cornerRadiusBL;
         public final float cornerRadiusBR;
+        public final float refraction;
+        public final float bevelWidth;
+        public final float chromatic;
+        public final float edgePower;
         public final float alpha;
         public final Rect rect;
         private final boolean mApplyRenderNodeAlpha;
@@ -540,6 +574,10 @@ public final class BackgroundBlurDrawable extends Drawable {
             cornerRadiusTR = drawable.mCornerRadiusTR;
             cornerRadiusBL = drawable.mCornerRadiusBL;
             cornerRadiusBR = drawable.mCornerRadiusBR;
+            refraction = drawable.mLiquidRefraction;
+            bevelWidth = drawable.mLiquidBevelWidth;
+            chromatic = drawable.mLiquidChroma;
+            edgePower = drawable.mLiquidEdgePower;
             rect = drawable.mRect;
             mApplyRenderNodeAlpha = drawable.mApplyRenderNodeAlpha;
             mRenderNodeAlpha = drawable.mRenderNodeAlpha;
@@ -553,7 +591,7 @@ public final class BackgroundBlurDrawable extends Drawable {
          * Serializes this class into a float array that's more JNI friendly.
          */
         float[] toFloatArray() {
-            final float[] floatArray = new float[10];
+            final float[] floatArray = new float[14];
             floatArray[0] = blurRadius;
             floatArray[1] = getEffectiveAlpha();
             floatArray[2] = rect.left;
@@ -564,6 +602,10 @@ public final class BackgroundBlurDrawable extends Drawable {
             floatArray[7] = cornerRadiusTR;
             floatArray[8] = cornerRadiusBL;
             floatArray[9] = cornerRadiusBR;
+            floatArray[10] = refraction;
+            floatArray[11] = bevelWidth;
+            floatArray[12] = chromatic;
+            floatArray[13] = edgePower;
             return floatArray;
         }
 

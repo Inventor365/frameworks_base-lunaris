@@ -26,6 +26,7 @@ import android.graphics.drawable.Drawable
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.PlaybackState
+import android.os.Process
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.getValue
@@ -155,6 +156,9 @@ internal constructor(
     @GuardedBy("mediaMutex") private var publishedLockscreenArtworkSource: Drawable? = null
 
     @GuardedBy("mediaMutex") private var publishedMediaColor: Int? = null
+
+    @GuardedBy("mediaMutex")
+    private var publishedArtworkSource: MediaSessionManager.ArtworkSource? = null
 
     override fun addCurrentUserMediaEntry(data: MediaData): UpdateArtInfoModel? {
         return super.addCurrentUserMediaEntry(data).also {
@@ -339,16 +343,37 @@ internal constructor(
         if (activeModel != null && modelSources[activeModel.instanceId] !== sourceData) return
         val sourceDrawable = (activeModel?.background as? Icon.Loaded)?.drawable
         val mediaColor = activeModel?.colorScheme?.primary?.toArgb()
-        if (
-            hasPublishedLockscreenArtwork &&
-                publishedLockscreenArtworkInstanceId == activeModel?.instanceId &&
-                publishedLockscreenArtworkSource === sourceDrawable &&
-                publishedMediaColor == mediaColor
-        ) {
+        val artworkSource =
+            activeModel?.let { model ->
+                val metadata = activeControllers[model.instanceId]?.metadata
+                val uris =
+                    ART_URI_KEYS.mapNotNull { key ->
+                            metadata?.getString(key)?.takeIf { it.isNotBlank() }
+                        }
+                        .distinct()
+                MediaSessionManager.ArtworkSource(
+                    title = model.title,
+                    artist = model.subtitle,
+                    album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty(),
+                    uris = uris,
+                    userId = sourceData?.userId ?: -1,
+                    appUid = sourceData?.appUid ?: Process.INVALID_UID,
+                    packageName = sourceData?.packageName ?: model.packageName,
+                )
+            }
+        val artworkChanged =
+            !hasPublishedLockscreenArtwork ||
+                publishedLockscreenArtworkInstanceId != activeModel?.instanceId ||
+                publishedLockscreenArtworkSource !== sourceDrawable
+        val colorChanged = !hasPublishedLockscreenArtwork || publishedMediaColor != mediaColor
+        val sourceChanged =
+            !hasPublishedLockscreenArtwork || publishedArtworkSource != artworkSource
+        if (!artworkChanged && !colorChanged && !sourceChanged) {
             return
         }
 
-        val lockscreenDrawable = sourceDrawable?.copyForLockscreen(sourceData?.artwork)
+        val lockscreenDrawable =
+            if (artworkChanged) sourceDrawable?.copyForLockscreen(sourceData?.artwork) else null
         // A session can be removed or replaced while its bitmap is copied off the main thread.
         // Its queued repository update will publish the new artwork (or clear it) instead.
         if (
@@ -362,9 +387,17 @@ internal constructor(
         publishedLockscreenArtworkInstanceId = activeModel?.instanceId
         publishedLockscreenArtworkSource = sourceDrawable
         publishedMediaColor = mediaColor
-        mediaSessionManager.onAlbumArtChanged(lockscreenDrawable)
+        publishedArtworkSource = artworkSource
+        if (sourceChanged) {
+            mediaSessionManager.onArtworkSourceChanged(artworkSource)
+        }
+        if (artworkChanged) {
+            mediaSessionManager.onAlbumArtChanged(lockscreenDrawable)
+        }
         // Pulse, clock styles and Now Playing also need colors when the legacy panel is absent.
-        mediaColor?.let { mediaSessionManager.onMediaColorsChanged(it) }
+        if (artworkChanged || colorChanged) {
+            mediaColor?.let { mediaSessionManager.onMediaColorsChanged(it) }
+        }
     }
 
     /** Returns an independent drawable so lockscreen processing cannot mutate Compose state. */
@@ -821,5 +854,11 @@ internal constructor(
     companion object {
         private const val TAG = "MediaRepository"
         private const val POSITION_UPDATE_INTERVAL_MILLIS = 500L
+        private val ART_URI_KEYS =
+            arrayOf(
+                MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
+                MediaMetadata.METADATA_KEY_ART_URI,
+                MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI,
+            )
     }
 }

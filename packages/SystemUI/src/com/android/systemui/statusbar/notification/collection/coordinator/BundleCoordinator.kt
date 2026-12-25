@@ -40,7 +40,9 @@ import com.android.systemui.statusbar.notification.collection.listbuilder.OnBefo
 import com.android.systemui.statusbar.notification.collection.listbuilder.pluggable.Invalidator
 import com.android.systemui.statusbar.notification.collection.listbuilder.pluggable.NotifBundler
 import com.android.systemui.statusbar.notification.collection.listbuilder.pluggable.NotifFilter
+import com.android.systemui.statusbar.notification.collection.listbuilder.pluggable.NotifPromoter
 import com.android.systemui.statusbar.notification.collection.listbuilder.pluggable.NotifSectioner
+import com.android.systemui.statusbar.notification.collection.notifcollection.NotifCollectionListener
 import com.android.systemui.statusbar.notification.collection.render.BundleBarn
 import com.android.systemui.statusbar.notification.collection.render.NodeController
 import com.android.systemui.statusbar.notification.dagger.NewsHeader
@@ -56,6 +58,7 @@ import com.android.systemui.statusbar.notification.stack.BUCKET_RECS
 import com.android.systemui.statusbar.notification.stack.BUCKET_SOCIAL
 import com.android.systemui.statusbar.notification.headsup.HeadsUpManager
 import com.android.systemui.util.time.SystemClock
+import com.axion.systemui.statusbar.notification.EssentialMatch
 import com.axion.systemui.statusbar.notification.collection.provider.EssentialProvider
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -129,6 +132,17 @@ constructor(
             }
         }
 
+    private val essentialContactPromoter =
+        object : NotifPromoter("EssentialContact") {
+            override fun shouldPromoteToTopLevel(child: NotificationEntry): Boolean {
+                if (essentialProvider.getMatch(child) != EssentialMatch.CONTACT) return false
+                val group = child.parent as? GroupEntry ?: return false
+                return group.children.any {
+                    essentialProvider.getMatch(it) == EssentialMatch.NONE
+                }
+            }
+        }
+
     val bundler =
         object : NotifBundler("NotifBundler") {
             // Use list instead of set to keep fixed order
@@ -176,9 +190,9 @@ constructor(
 
             private fun isEssentialEntry(entry: ListEntry): Boolean {
                 if (entry is GroupEntry) {
-                    return entry.children.any { child ->
-                        essentialProvider.isEssentialNotification(child)
-                    }
+                    val matches = entry.children.map { essentialProvider.getMatch(it) }
+                    return EssentialMatch.RULE in matches ||
+                        (matches.isNotEmpty() && EssentialMatch.NONE !in matches)
                 }
                 return essentialProvider.isEssentialNotification(
                     entry as? NotificationEntry
@@ -340,8 +354,19 @@ constructor(
     }
 
     override fun attach(pipeline: NotifPipeline) {
+        pipeline.addCollectionListener(
+            object : NotifCollectionListener {
+                override fun onEntryRemoved(entry: NotificationEntry, reason: Int) {
+                    essentialProvider.onEntryRemoved(entry)
+                }
+            }
+        )
         if (NotificationBundleUi.isEnabled) {
             pipeline.setNotifBundler(bundler)
+            pipeline.addPromoter(essentialContactPromoter)
+            essentialProvider.addOnChangedListener {
+                bundler.invalidateList("Essential apps, contacts or rules changed")
+            }
             pipeline.addOnBeforeFinalizeFilterListener(this::inflateAllBundleEntries)
             pipeline.addOnBeforeFinalizeFilterListener(bundleCountUpdater)
             pipeline.addFinalizeFilter(bundleFilter)

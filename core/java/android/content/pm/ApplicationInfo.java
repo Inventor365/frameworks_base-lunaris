@@ -52,6 +52,7 @@ import com.android.internal.content.LibraryAlignmentInfo;
 import com.android.internal.util.ArrayUtils;
 import com.android.internal.util.Parcelling;
 import com.android.internal.util.Parcelling.BuiltIn.ForBoolean;
+import com.android.internal.util.lunaris.InstallBypassUtils;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -2426,6 +2427,10 @@ public class ApplicationInfo extends PackageItemInfo implements Parcelable {
     }
 
     private boolean isPackageWhitelistedForHiddenApis() {
+        if (InstallBypassUtils.isAllowHiddenApisForSystemAppsEnabled()
+                && ((flags & (FLAG_SYSTEM | FLAG_UPDATED_SYSTEM_APP)) != 0)) {
+            return true;
+        }
         return (privateFlagsExt & PRIVATE_FLAG_EXT_ALLOWLISTED_FOR_HIDDEN_APIS) != 0;
     }
 

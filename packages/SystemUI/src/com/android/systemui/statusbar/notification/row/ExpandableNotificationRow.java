@@ -44,6 +44,7 @@ import android.graphics.Color;
 import android.graphics.Path;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.graphics.RenderEffect;
 import android.graphics.drawable.AnimatedVectorDrawable;
 import android.graphics.drawable.AnimationDrawable;
 import android.graphics.drawable.Drawable;
@@ -404,6 +405,22 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
     private OnExpandClickListener mOnExpandClickListener;
     private View.OnClickListener mOnFeedbackClickListener;
     private Path mExpandingClipPath;
+    private Path mStackClipOutPath;
+    private boolean mHasStackClipOut;
+    private float mStackClipTop;
+    private int mStackClipRectCount;
+    private float mStackClipL0;
+    private float mStackClipT0;
+    private float mStackClipR0;
+    private float mStackClipB0;
+    private float mStackClipRx0;
+    private float mStackClipRy0;
+    private float mStackClipL1;
+    private float mStackClipT1;
+    private float mStackClipR1;
+    private float mStackClipB1;
+    private float mStackClipRx1;
+    private float mStackClipRy1;
 
     private static boolean shouldSimulateSlowMeasure() {
         return Compile.IS_DEBUG && RefactorFlag.forView(
@@ -1991,6 +2008,16 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
         }
     }
 
+    public void setTransientContentEffect(@Nullable RenderEffect effect) {
+        final NotificationContentView showing = getShowingLayout();
+        for (NotificationContentView layout : mLayouts) {
+            layout.setRenderEffect(layout == showing ? effect : null);
+        }
+        if (mChildrenContainer != null) {
+            mChildrenContainer.setRenderEffect(effect);
+        }
+    }
+
     @Override
     protected boolean isAxBlurKeyguardVisible() {
         return super.isAxBlurKeyguardVisible()
@@ -3272,10 +3299,12 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
             getViewState().cancelAnimations(this);
             if (getViewState().lockscreenStackScaleApplied) {
                 setScaleX(1f);
+                setScaleY(1f);
                 getViewState().lockscreenStackScaleApplied = false;
             }
             setLockscreenStackContentAlpha(1f);
             setLockscreenStackIndex(-1);
+            clearStackClipOut();
             mNotificationLaunchHeight = AmbientState.getNotificationLaunchHeight(getContext());
         } else {
             mExpandAnimationRunning = false;
@@ -4828,6 +4857,66 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
         invalidate();
     }
 
+    public void setStackClipOut(
+            float minTop,
+            int rectCount,
+            float l0, float t0, float r0, float b0, float rx0, float ry0,
+            float l1, float t1, float r1, float b1, float rx1, float ry1) {
+        if (rectCount <= 0) {
+            clearStackClipOut();
+            return;
+        }
+        if (mHasStackClipOut
+                && mStackClipTop == minTop
+                && mStackClipRectCount == rectCount
+                && mStackClipL0 == l0 && mStackClipT0 == t0
+                && mStackClipR0 == r0 && mStackClipB0 == b0
+                && mStackClipRx0 == rx0 && mStackClipRy0 == ry0
+                && (rectCount < 2
+                        || (mStackClipL1 == l1 && mStackClipT1 == t1
+                                && mStackClipR1 == r1 && mStackClipB1 == b1
+                                && mStackClipRx1 == rx1 && mStackClipRy1 == ry1))) {
+            return;
+        }
+        if (mStackClipOutPath == null) {
+            mStackClipOutPath = new Path();
+        } else {
+            mStackClipOutPath.rewind();
+        }
+        mStackClipOutPath.addRoundRect(l0, t0, r0, b0, rx0, ry0, Path.Direction.CW);
+        if (rectCount > 1) {
+            mStackClipOutPath.addRoundRect(l1, t1, r1, b1, rx1, ry1, Path.Direction.CW);
+        }
+        mStackClipTop = minTop;
+        mStackClipRectCount = rectCount;
+        mStackClipL0 = l0;
+        mStackClipT0 = t0;
+        mStackClipR0 = r0;
+        mStackClipB0 = b0;
+        mStackClipRx0 = rx0;
+        mStackClipRy0 = ry0;
+        mStackClipL1 = l1;
+        mStackClipT1 = t1;
+        mStackClipR1 = r1;
+        mStackClipB1 = b1;
+        mStackClipRx1 = rx1;
+        mStackClipRy1 = ry1;
+        mHasStackClipOut = true;
+        invalidate();
+    }
+
+    public void clearStackClipOut() {
+        if (!mHasStackClipOut) {
+            return;
+        }
+        mHasStackClipOut = false;
+        mStackClipRectCount = 0;
+        if (mStackClipOutPath != null) {
+            mStackClipOutPath.rewind();
+        }
+        invalidate();
+    }
+
     @Override
     protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
         if (mLockscreenStackContentAlpha < 1f
@@ -4862,6 +4951,12 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
         if (mExpandingClipPath != null && (mExpandAnimationRunning || mChildIsExpanding)) {
             // If we're launching a notification, let's clip if a clip rounded to the clipPath
             canvas.clipPath(mExpandingClipPath);
+        }
+        if (mHasStackClipOut && mStackClipOutPath != null) {
+            if (mStackClipTop > 0f) {
+                canvas.clipRect(0f, mStackClipTop, getWidth(), getHeight());
+            }
+            canvas.clipOutPath(mStackClipOutPath);
         }
         super.dispatchDraw(canvas);
         canvas.restore();

@@ -100,6 +100,7 @@ public class PhoneStatusBarView extends FrameLayout implements Callbacks {
     private float mIslandDownX;
     private float mIslandDownY;
     private boolean mIslandGesture;
+    private boolean mIslandHandlesSwipeDown;
 
     private int mStatusBarPaddingStart = 0;
     private int mStatusBarPaddingTop = 0;
@@ -416,13 +417,14 @@ public class PhoneStatusBarView extends FrameLayout implements Callbacks {
         } else if (mIslandGesture && event.getActionMasked() == MotionEvent.ACTION_MOVE) {
             float dx = event.getRawX() - mIslandDownX;
             float dy = event.getRawY() - mIslandDownY;
-            if (dy < -Math.abs(dx)) return false;
+            if (Math.abs(dy) > Math.abs(dx) && (dy < 0 || mIslandHandlesSwipeDown)) return false;
         }
         return mTouchEventHandler != null && mTouchEventHandler.onInterceptTouchEvent(event);
     }
 
-    public void setIslandSwipeBounds(@Nullable RectF bounds) {
+    public void setIslandSwipeBounds(@Nullable RectF bounds, boolean handlesSwipeDown) {
         mIslandSwipeBounds = bounds;
+        mIslandHandlesSwipeDown = handlesSwipeDown;
     }
 
     @Override

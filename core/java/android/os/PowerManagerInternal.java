@@ -285,6 +285,15 @@ public abstract class PowerManagerInternal {
      */
     public abstract void setPowerBoost(int boost, int durationMs);
 
+    public static final String NAMED_BOOST_COLD_LAUNCH = "COLD_LAUNCH";
+    public static final String NAMED_BOOST_FLING = "FLING";
+    public static final String NAMED_BOOST_INSTALL = "INSTALL";
+    public static final String NAMED_BOOST_IME_OPEN = "IME_OPEN";
+
+    public void setNamedPowerBoost(String name, int durationMs) {}
+
+    public void cancelNamedPowerBoost(String name) {}
+
     /**
      * Mode: It indicates that the device is to allow wake up when the screen
      * is tapped twice.

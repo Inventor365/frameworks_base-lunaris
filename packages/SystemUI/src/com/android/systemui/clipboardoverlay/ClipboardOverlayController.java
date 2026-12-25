@@ -40,6 +40,7 @@ import android.app.ActivityOptions;
 import android.app.RemoteAction;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -53,6 +54,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.internal.linkcleaner.LinkCleaner;
 import com.android.internal.logging.UiEventLogger;
 import com.android.systemui.broadcast.BroadcastDispatcher;
 import com.android.systemui.broadcast.BroadcastSender;
@@ -115,6 +117,7 @@ public class ClipboardOverlayController implements ClipboardListener.ClipboardOv
 
     private boolean mShowingUi;
     private boolean mIsMinimized;
+    private boolean mCleaningLink;
     private ClipboardModel mClipboardModel;
     private ClipboardIndicationCallback mIndicationCallback = new ClipboardIndicationCallback() {
         @Override
@@ -224,6 +227,7 @@ public class ClipboardOverlayController implements ClipboardListener.ClipboardOv
         }
         boolean shouldAnimate = !model.dataMatches(mClipboardModel) || wasExiting;
         mClipboardModel = model;
+        mCleaningLink = false;
         mClipboardLogger.setClipSource(mClipboardModel.getSource());
         if (showClipboardIndication()) {
             mClipboardIndicationProvider.getIndicationText(mIndicationCallback);
@@ -302,6 +306,51 @@ public class ClipboardOverlayController implements ClipboardListener.ClipboardOv
         if (model.getType() != ClipboardModel.Type.OTHER) {
             mView.showShareChip();
         }
+        if (model.getType() == ClipboardModel.Type.TEXT && !model.isSensitive()
+                && !model.isRemote()) {
+            maybeShowCleanLinkChip(model);
+        }
+    }
+
+    private void maybeShowCleanLinkChip(ClipboardModel model) {
+        final Context userContext = mUserTracker.getUserContext();
+        if (userContext == null) {
+            return;
+        }
+        mBgExecutor.execute(() -> {
+            if (!LinkCleaner.canCleanClip(userContext, model.getClipData())) {
+                return;
+            }
+            mView.post(() -> {
+                if (model.equals(mClipboardModel)) {
+                    mView.setCleanLinkChip(() -> onCleanLinkTapped(model));
+                }
+            });
+        });
+    }
+
+    private void onCleanLinkTapped(ClipboardModel model) {
+        if (mCleaningLink || !model.equals(mClipboardModel)) {
+            return;
+        }
+        final Context userContext = mUserTracker.getUserContext();
+        if (userContext == null) {
+            return;
+        }
+        mCleaningLink = true;
+        mTimeoutHandler.resetTimeout();
+        LinkCleaner.clean(userContext, model.getText(), cleanedText -> {
+            if (!model.equals(mClipboardModel)) {
+                return;
+            }
+            mCleaningLink = false;
+            final ClipboardManager clipboard =
+                    userContext.getSystemService(ClipboardManager.class);
+            if (clipboard != null && !cleanedText.isEmpty()) {
+                clipboard.setPrimaryClip(LinkCleaner.newCleanedClip(cleanedText));
+                LinkCleaner.onCopied(userContext, cleanedText);
+            }
+        });
     }
 
     private boolean shouldShowMinimized(WindowInsets insets) {
@@ -497,6 +546,7 @@ public class ClipboardOverlayController implements ClipboardListener.ClipboardOv
 
     private void reset() {
         mShowingUi = false;
+        mCleaningLink = false;
         mView.reset();
         mTimeoutHandler.cancelTimeout();
         mClipboardLogger.reset();

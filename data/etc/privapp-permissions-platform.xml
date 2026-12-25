@@ -661,6 +661,8 @@ applications that come with the platform
         <permission name="android.permission.OBSERVE_ROLE_HOLDERS"/>
         <!-- Permission required for CTS test - CtsRoleTestCases -->
         <permission name="android.permission.GET_ROLE_HOLDERS"/>
+        <!-- Permission required for CTS test - CtsMotionCuesTestCases -->
+        <permission name="android.permission.DRAW_MOTION_CUES" />
     </privapp-permissions>
 
     <privapp-permissions package="com.android.soundpicker">

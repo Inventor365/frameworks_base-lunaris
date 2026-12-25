@@ -71,7 +71,7 @@ public class NothingAnalogClockView extends View {
         drawSecondHand(canvas, second);
 
         // Trigger continuous updates
-        postInvalidateDelayed(16); // Smooth 60 FPS animation
+        postInvalidateDelayed(1000 - System.currentTimeMillis() % 1000); // Smooth 60 FPS animation
     }
 
     private void drawRectangularTicks(Canvas canvas) {

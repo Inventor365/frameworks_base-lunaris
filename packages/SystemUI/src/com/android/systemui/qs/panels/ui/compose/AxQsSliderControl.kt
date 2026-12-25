@@ -348,7 +348,6 @@ internal fun AxQsSlider(
     sliderHeight: Dp,
     vertical: Boolean,
     sliderStyle: LunarisQsSliderStyle,
-    trackBackgroundColor: Color = Color.Transparent,
     inactiveTrackColor: Color = AxTileDefaults.backgroundColor(),
     useTileBackgroundGradient: Boolean = true,
     icon: @Composable (Modifier) -> Unit,
@@ -424,13 +423,7 @@ internal fun AxQsSlider(
             label = "AxQsSliderStrokeColor",
         )
         val platformTrackColor =
-            if (inactiveTrackBrush != null) {
-                Color.Transparent
-            } else if (trackBackgroundColor == Color.Transparent) {
-                inactiveTrackColor
-            } else {
-                trackBackgroundColor
-            }
+            if (inactiveTrackBrush != null) Color.Transparent else inactiveTrackColor
         Box(modifier = sliderModifier.fillMaxWidth()) {
             PlatformSlider(
                 value = value,
@@ -597,12 +590,14 @@ internal fun AxQsSlider(
                 val fluidFillPath = remember { Path() }
                 val trackBorderShape = remember(trackCornerSize) { RoundedCornerShape(trackCornerSize) }
                 val trackGap: DrawScope.() -> ClosedFloatingPointRange<Float> =
-                    remember(sliderState, isRtl) {
+                    remember(sliderState, isRtl, thumbSize) {
                         {
                             val coercedFraction = sliderState.coercedValueAsFraction
                             val center =
                                 size.width * (if (isRtl) 1f - coercedFraction else coercedFraction)
-                            val gap = thumbWidthPx / 2f + AxSliderThumbTrackGap.toPx()
+                            val thumbHalfPx =
+                                if (thumbWidthPx > 0) thumbWidthPx / 2f else thumbSize.width.toPx() / 2f
+                            val gap = thumbHalfPx + AxSliderThumbTrackGap.toPx()
                             (center - gap)..(center + gap)
                         }
                     }
@@ -632,17 +627,7 @@ internal fun AxQsSlider(
                     inactiveTrackBrush = inactiveTrackBrush,
                     activeTrackAlpha = if (active) 1f else 0.7f,
                     modifier =
-                        Modifier.then(
-                                if (inactiveTrackBrush != null) {
-                                    Modifier
-                                } else {
-                                    Modifier.background(
-                                        trackBackgroundColor,
-                                        rim.surfaceShape(ExpressiveSliderShape),
-                                    )
-                                }
-                            )
-                            .lunarisQsRim(
+                        Modifier.lunarisQsRim(
                                 rim,
                                 trackBorderShape,
                                 rimAlpha,
@@ -678,7 +663,9 @@ internal fun AxQsSlider(
                                         onDrawWithContent {
                                             drawContent()
                                             val coercedFraction = sliderState.coercedValueAsFraction
-                                            val thumbHalfPx = thumbWidthPx / 2f
+                                            val thumbHalfPx =
+                                                if (thumbWidthPx > 0) thumbWidthPx / 2f
+                                                else thumbSize.width.toPx() / 2f
                                             val thumbCenter =
                                                 size.width *
                                                     (if (isRtl) 1f - coercedFraction
@@ -1023,7 +1010,6 @@ internal fun AxQsBrightnessControl(
             sliderHeight = sliderHeight,
             vertical = verticalSlider,
             sliderStyle = sliderStyle,
-            mirrorInOverlay = mirrorInOverlay,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -1039,7 +1025,6 @@ private fun AxBrightnessSlider(
     longPressEnabled: Boolean = true,
     inactiveTrackColor: Color = AxTileDefaults.backgroundColor(),
     useTileBackgroundGradient: Boolean = true,
-    mirrorInOverlay: Boolean = false,
     onDraggingChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -1200,7 +1185,6 @@ private fun AxBrightnessSlider(
         sliderHeight = sliderHeight,
         vertical = vertical,
         sliderStyle = sliderStyle,
-        trackBackgroundColor = if (mirrorInOverlay) inactiveTrackColor else Color.Transparent,
         inactiveTrackColor = inactiveTrackColor,
         useTileBackgroundGradient = useTileBackgroundGradient,
         onLongPress = toggleMode.takeIf { canToggleMode },

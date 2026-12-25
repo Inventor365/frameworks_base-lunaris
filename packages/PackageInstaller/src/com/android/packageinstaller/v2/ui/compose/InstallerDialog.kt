@@ -98,6 +98,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.fragment.app.DialogFragment
 import com.android.axion.blur.AxBlurLifecycle
 import com.android.axion.blur.AxBlurSurface
+import com.android.axion.blur.model.AxBackdropBlurSettingsSpec
 import com.android.packageinstaller.R
 import com.android.packageinstaller.v2.model.InstallAppDetails
 import kotlin.math.roundToInt
@@ -279,6 +280,7 @@ fun InstallerDialogContent(
         shape = RoundedCornerShape(32.dp),
         cornerRadius = 32.dp,
         surfaceColor = colors.surfaceContainerHigh,
+        settingsSpec = AxBackdropBlurSettingsSpec.dialog(),
     ) {
         Column(
             Modifier.fillMaxWidth().padding(24.dp),

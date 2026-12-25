@@ -120,7 +120,7 @@
 
     <!-- Tiles native to System UI. Order should match "quick_settings_tiles_default" -->
     <string name="quick_settings_tiles_stock" translatable="false">
-        internet,wifi,cell,bt,flashlight,dnd,modes_dnd,alarm,airplane,nfc,rotation,battery,controls,wallet,cast,screenrecord,mictoggle,cameratoggle,location,hotspot,inversion,saver,dark,work,night,reverse,reduce_brightness,qr_code_scanner,onehanded,color_correction,dream,font_scaling,record_issue,hearing_devices,notes,desktopeffects,ambient_display,aod,caffeine,heads_up,powershare,power_menu,profiles,reading_mode,sync,usb_tether,vpn,onthego,sound,cpuinfo,fpsinfo,compass,dataswitch,volume_panel,weather,refresh_rate,screenshot,locale,dns,preferred_network,vpn_tethering,sleep_mode,smart_pixels,autobrightness,edgego,power_profile,charging_control
+        internet,wifi,cell,bt,flashlight,dnd,modes_dnd,alarm,airplane,nfc,rotation,battery,controls,wallet,cast,screenrecord,mictoggle,cameratoggle,location,hotspot,inversion,saver,dark,work,night,reverse,reduce_brightness,qr_code_scanner,onehanded,color_correction,dream,font_scaling,record_issue,hearing_devices,notes,desktopeffects,ambient_display,aod,caffeine,heads_up,powershare,power_menu,profiles,reading_mode,sync,usb_tether,vpn,onthego,sound,cpuinfo,fpsinfo,compass,dataswitch,volume_panel,weather,refresh_rate,screenshot,locale,dns,preferred_network,vpn_tethering,sleep_mode,smart_pixels,autobrightness,edgego,power_profile,charging_control,blur
     </string>
 
     <!-- The tiles to display in QuickSettings -->
@@ -522,7 +522,7 @@
       Must handle ACTION_EDIT image/png intents.
       Blank falls back to config_screenshotEditor.
       This name is in the ComponentName flattened format (package/class)  -->
-    <string name="config_preferredScreenshotEditor" translatable="false"></string>
+    <string name="config_preferredScreenshotEditor" translatable="false">org.lunaris.markup/org.lunaris.markup.MarkupActivity</string>
 
     <!-- Screenshot editing activity used if config_preferredScreenshotEditor is not available.
      Must handle ACTION_EDIT image/png intents.

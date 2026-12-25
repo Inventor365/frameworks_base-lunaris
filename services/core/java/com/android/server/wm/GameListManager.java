@@ -22,6 +22,8 @@ import android.os.Handler;
 import android.os.UserHandle;
 import android.provider.Settings;
 
+import com.android.internal.util.lunaris.GameDriverUtils;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -158,6 +160,7 @@ class GameListManager {
     }
 
     void removeGame(String packageName) {
+        GameDriverUtils.setDriver(mContext.getContentResolver(), packageName, null);
         updateGameList(packageName, false);
     }
 

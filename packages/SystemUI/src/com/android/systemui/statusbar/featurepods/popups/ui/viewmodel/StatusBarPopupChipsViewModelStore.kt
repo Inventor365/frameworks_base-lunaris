@@ -16,9 +16,14 @@
 
 package com.android.systemui.statusbar.featurepods.popups.ui.viewmodel
 
+import android.app.StatusBarManager
+import android.app.StatusBarManager.WINDOW_STATE_SHOWING
+import android.app.StatusBarManager.WINDOW_STATUS_BAR
+import android.app.StatusBarManager.WindowVisibleState
 import androidx.compose.runtime.snapshotFlow
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
+import com.android.systemui.statusbar.CommandQueue
 import com.android.systemui.statusbar.featurepods.popups.data.repository.DynamicIslandStateRepository
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -32,13 +37,37 @@ constructor(
     private val factory: StatusBarPopupChipsViewModel.Factory,
     @Application private val applicationScope: CoroutineScope,
     private val dynamicIslandStateRepository: DynamicIslandStateRepository,
+    commandQueue: CommandQueue,
 ) {
     private val viewModels = mutableMapOf<Int, StatusBarPopupChipsViewModel>()
+    private val statusBarVisible = mutableMapOf<Int, Boolean>()
+
+    init {
+        commandQueue.addCallback(
+            object : CommandQueue.Callbacks {
+                override fun setWindowState(
+                    displayId: Int,
+                    @StatusBarManager.WindowType window: Int,
+                    @WindowVisibleState state: Int,
+                ) {
+                    if (window != WINDOW_STATUS_BAR) return
+                    val visible = state == WINDOW_STATE_SHOWING
+                    val model =
+                        synchronized(this@StatusBarPopupChipsViewModelStore) {
+                            statusBarVisible[displayId] = visible
+                            viewModels[displayId]
+                        }
+                    model?.isStatusBarVisible = visible
+                }
+            }
+        )
+    }
 
     @Synchronized
     fun forDisplay(displayId: Int): StatusBarPopupChipsViewModel {
         return viewModels.getOrPut(displayId) {
             factory.create().also { model ->
+                model.isStatusBarVisible = statusBarVisible[displayId] ?: true
                 applicationScope.launch {
                     try {
                         coroutineScope {

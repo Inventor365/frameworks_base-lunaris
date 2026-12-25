@@ -18,6 +18,7 @@ package com.android.systemui.axdynamicbar.shared
 
 import android.app.Notification
 import android.content.Context
+import com.android.systemui.islandevents.model.IslandEvent
 
 enum class NotificationActionType {
     STOP,
@@ -31,6 +32,14 @@ enum class NotificationActionType {
     DISMISS,
     OTHER,
 }
+
+fun IslandEvent.NotificationAction.classifyRecording(context: Context): NotificationActionType =
+    when (recordingControl) {
+        IslandEvent.RecordingControl.PAUSE -> NotificationActionType.PAUSE
+        IslandEvent.RecordingControl.RESUME -> NotificationActionType.RESUME
+        IslandEvent.RecordingControl.STOP -> NotificationActionType.STOP
+        null -> action.classify(context, action.actionIntent?.creatorPackage ?: context.packageName)
+    }
 
 fun Notification.Action.classify(context: Context, packageName: String): NotificationActionType {
     val intentAction = try { actionIntent?.intent?.action } catch (_: Exception) { null }

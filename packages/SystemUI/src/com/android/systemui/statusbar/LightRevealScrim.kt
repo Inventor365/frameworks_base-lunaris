@@ -19,12 +19,17 @@ import android.view.animation.PathInterpolator
 import com.android.app.animation.Interpolators
 import com.android.app.tracing.coroutines.TrackTracer
 import com.android.keyguard.logging.ScrimLogger
+import com.android.systemui.keyguard.shared.model.LiquidGlassWallpaperZoom
+import com.android.systemui.res.R
+import com.android.systemui.scrim.ScrimView
 import com.android.systemui.shade.TouchLogger
 import com.android.systemui.statusbar.LightRevealEffect.Companion.getPercentPastThreshold
+import com.android.systemui.util.ScrimUtils
 import com.android.systemui.util.getColorWithAlpha
 import com.android.systemui.util.leak.RotationUtils
 import com.android.systemui.util.leak.RotationUtils.Rotation
 import java.util.function.Consumer
+import org.lunaris.clockmaker.LiquidGlassWallpaper
 
 /**
  * Provides methods to modify the various properties of a [LightRevealScrim] to reveal between 0% to
@@ -412,6 +417,48 @@ constructor(
             return interpolatedRevealAmount < 0.1f
         }
 
+    var liquidGlassWallpaper: LiquidGlassWallpaper? = null
+        set(value) {
+            if (field !== value) {
+                field = value
+                liquidGlassRenderer.setWallpaper(value)
+                invalidateLiquidGlass()
+            }
+        }
+
+    var liquidGlassWallpaperZoom = LiquidGlassWallpaperZoom()
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateLiquidGlass()
+            }
+        }
+
+    private val liquidGlassRenderer by
+        lazy(LazyThreadSafetyMode.NONE) { LiquidGlassRevealRenderer() }
+
+    private var scrimBehind: ScrimView? = null
+
+    val isLiquidGlassWallpaperShowing: Boolean
+        get() {
+            val effect = revealEffect as? LiquidGlassReveal ?: return false
+            return effect.showWallpaper &&
+                liquidGlassWallpaper != null &&
+                revealAmount < 1f &&
+                height >= width &&
+                !ScrimUtils.get().isMediaArtVisible() &&
+                ScrimUtils.get().isPanelFullyCollapsed()
+        }
+
+    val liquidGlassHandoff: Float
+        get() = LiquidGlassReveal.handoff(revealAmount)
+
+    private fun invalidateLiquidGlass() {
+        if (revealEffect is LiquidGlassReveal && revealAmount > 0f && revealAmount < 1f) {
+            invalidate()
+        }
+    }
+
     private fun updateScrimOpaque() {
         isScrimOpaque = revealAmount == 0.0f && alpha == 1.0f && visibility == VISIBLE
     }
@@ -475,6 +522,16 @@ constructor(
         invalidate()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        scrimBehind = rootView.findViewById(R.id.scrim_behind)
+    }
+
+    override fun onDetachedFromWindow() {
+        scrimBehind = null
+        super.onDetachedFromWindow()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         viewWidth = measuredWidth
@@ -497,7 +554,36 @@ constructor(
         revealGradientCenter.y = top + (revealGradientHeight / 2f)
     }
 
+    private fun drawLiquidGlass(canvas: Canvas, effect: LiquidGlassReveal) {
+        val viewWidth = width.toFloat()
+        val viewHeight = height.toFloat()
+        val behind = scrimBehind?.takeIf { it.visibility == VISIBLE }
+        liquidGlassRenderer.draw(
+            canvas = canvas,
+            amount = revealAmount,
+            width = viewWidth,
+            height = viewHeight,
+            density = resources.displayMetrics.density,
+            origin = effect.origin(viewWidth, viewHeight, RotationUtils.getRotation(context)),
+            showWallpaper = isLiquidGlassWallpaperShowing,
+            zoom = liquidGlassWallpaperZoom,
+            dimColor = behind?.tint ?: Color.BLACK,
+            dimAlpha = behind?.let { it.viewAlpha * it.alpha } ?: 0f,
+        )
+    }
+
     override fun onDraw(canvas: Canvas) {
+        val effect = revealEffect
+        if (
+            effect is LiquidGlassReveal &&
+                canvas.isHardwareAccelerated &&
+                revealAmount > 0f &&
+                revealAmount < 1f
+        ) {
+            drawLiquidGlass(canvas, effect)
+            return
+        }
+
         if (revealGradientWidth <= 0 || revealGradientHeight <= 0 || revealAmount == 0f) {
             if (revealAmount < 1f) {
                 canvas.drawColor(revealGradientEndColor)

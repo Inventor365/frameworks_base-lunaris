@@ -386,6 +386,7 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
             "com.axion.",
             "co.aospa.",
             "io.chaldeaprjkt.",
+            "org.calyxos.",
             "org.evolution.",
             "org.lunaris.",
             "com.lunaris.",
@@ -407,6 +408,7 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
                 || packageName.startsWith("com.axion.")
                 || packageName.startsWith("co.aospa.")
                 || packageName.startsWith("io.chaldeaprjkt.")
+                || packageName.startsWith("org.calyxos.")
                 || packageName.startsWith("org.evolution.")
                 || packageName.startsWith("org.lunaris.")
                 || packageName.startsWith("com.lunaris.")

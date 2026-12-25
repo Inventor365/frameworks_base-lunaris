@@ -78,6 +78,7 @@ internal fun lunarisBarAction(
             when (action) {
                 "none" -> Unit
                 "expand" -> expand()
+                "dismiss" -> model?.dismiss?.invoke()
                 "next_card" -> page(1)
                 "previous_card" -> page(-1)
                 "open_app" -> {
@@ -87,6 +88,7 @@ internal fun lunarisBarAction(
                             is PopupContentModel.Alarm -> content.model.onOpen
                             is PopupContentModel.Stopwatch -> content.model.onOpen
                             is PopupContentModel.LiveScore -> content.model.onOpen
+                            is PopupContentModel.Info -> content.onOpen
                             is PopupContentModel.SystemEvent ->
                                 content.actions
                                     .firstOrNull {

@@ -35,6 +35,7 @@ import com.android.wm.shell.shared.annotations.ShellMainThread;
 import com.android.wm.shell.splitscreen.SplitScreen;
 import com.android.wm.shell.startingsurface.StartingSurface;
 import com.android.wm.shell.sysui.ShellInterface;
+import com.android.wm.shell.taskoverlay.TaskOverlayController;
 import com.android.wm.shell.taskview.TaskViewFactory;
 import com.android.wm.shell.windowdecor.viewholder.AppHandles;
 
@@ -123,6 +124,9 @@ public interface WMComponent {
 
     @WMSingleton
     Optional<AppHandles> getAppHandles();
+
+    @WMSingleton
+    TaskOverlayController getTaskOverlayController();
 
     // Injector methods to support field injection
 

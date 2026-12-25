@@ -74,6 +74,7 @@ data class ExtraInfoLayout(val columns: Int = 4, val rows: List<List<String>> = 
         const val ENABLED = "lockscreen_extra_info_widgets_enabled"
         const val LAYOUT = "lockscreen_extra_info_widgets_layout"
         const val BLUR = "lockscreen_extra_info_widgets_blur"
+        const val SHOW_ON_AOD = "lockscreen_extra_info_widgets_show_on_aod"
         val DEFAULT_ROWS = listOf(listOf("01_battery", "35_alarm", "25_battery_bar"), emptyList())
 
         fun parse(raw: String?, catalog: List<InfoWidget>): ExtraInfoLayout {

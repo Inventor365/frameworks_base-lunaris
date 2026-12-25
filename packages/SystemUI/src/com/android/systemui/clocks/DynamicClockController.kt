@@ -42,6 +42,7 @@ internal class DynamicClockController(private val host: ClockStyle) {
     private var canMorphLayouts = false
     private var rendersLayoutTransition = false
     private val nativeClockAlphas = linkedMapOf<View, Float>()
+    private val jellyAnimator = ClockJellyAnimator()
     private var attached = false
     private var userId = -1
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
@@ -63,6 +64,10 @@ internal class DynamicClockController(private val host: ClockStyle) {
             largeIsTaller -> (smallFraction / 0.4f).coerceIn(0f, 1f)
             else -> ((smallFraction - 0.6f) / 0.4f).coerceIn(0f, 1f)
         }
+    private val targetFraction: Float
+        get() = if (hasNotifications) 1f else 0f
+    private val holdsSelection: Boolean
+        get() = dozeAmount < 1f && (dozeAmount > 0f || host.isClockEnteringDoze)
     private val layoutFraction: Float
         get() = (if (largeIsTaller) (smallFraction - 0.4f) / 0.6f
             else smallFraction / 0.6f).coerceIn(0f, 1f)
@@ -70,7 +75,7 @@ internal class DynamicClockController(private val host: ClockStyle) {
     val isAnimating: Boolean
         get() = enabled && dozeAmount > 0f && dozeAmount < 1f ||
             animator != null || selectionPending && animateSelection && enabled && switchingAllowed &&
-            dozeAmount == 0f && smallFraction != if (hasNotifications) 1f else 0f
+            dozeAmount == 0f && smallFraction != targetFraction
     val layoutClocks: List<ClockStyle>
         get() = listOfNotNull(smallClock, largeClock)
     val visibleClocks: List<ClockStyle>
@@ -94,6 +99,7 @@ internal class DynamicClockController(private val host: ClockStyle) {
 
     fun detach() {
         cancelAnimation()
+        resetClockMakerJelly()
         if (attached && host.viewTreeObserver.isAlive) {
             host.viewTreeObserver.removeOnPreDrawListener(preDrawListener)
         }
@@ -109,6 +115,7 @@ internal class DynamicClockController(private val host: ClockStyle) {
         if (this.enabled == enabled && (!enabled || !userChanged && smallProfile == small && largeProfile == large)) return
         userId = user
         cancelAnimation()
+        resetClockMakerJelly()
         this.enabled = enabled
         if (!enabled) {
             smallClock?.let(host::removeView)
@@ -147,14 +154,17 @@ internal class DynamicClockController(private val host: ClockStyle) {
         if (hasNotifications == present) return
         hasNotifications = present
         if (!enabled) return
-        if (dozeAmount > 0f || host.isClockDozing || !switchingAllowed) {
+        if (dozeAmount > 0f || host.isClockEnteringDoze || !switchingAllowed) {
+            val previousFraction = smallFraction
             cancelAnimation()
-            smallFraction = if (present) 1f else 0f
+            settleSelection()
             selectionPending = false
             animateSelection = false
             initialized = false
-            applyFrame()
-            host.requestLayout()
+            if (smallFraction != previousFraction) {
+                applyFrame()
+                host.requestLayout()
+            }
         } else {
             selectionPending = true
             animateSelection = initialized && switchingAllowed && host.isClockSwitchingVisible && dozeAmount == 0f
@@ -168,10 +178,10 @@ internal class DynamicClockController(private val host: ClockStyle) {
         cancelAnimation()
         if (allowed) {
             selectionPending = true
-            animateSelection = false
+            animateSelection = smallFraction != targetFraction && host.isClockSwitchingVisible
             initialized = false
         } else {
-            smallFraction = if (hasNotifications) 1f else 0f
+            settleSelection()
             selectionPending = false
             animateSelection = false
             initialized = false
@@ -182,35 +192,60 @@ internal class DynamicClockController(private val host: ClockStyle) {
 
     fun onDozingChanged() {
         cancelAnimation()
-        smallFraction = if (hasNotifications) 1f else 0f
+        if (host.isClockDozing) resetClockMakerJelly()
+        settleSelection(hold = dozeAmount < 1f)
         selectionPending = false
         initialized = false
+        if (!host.isClockDozing && dozeAmount == 0f) resumeSelection()
         applyFrame()
         if (enabled) host.onDynamicClockLayoutChanged?.invoke()
     }
 
     fun onHostVisibilityChanged() {
         cancelAnimation()
+        if (!host.isClockSwitchingVisible) {
+            resetClockMakerJelly()
+            if (enabled && !switchingAllowed && !holdsSelection && smallFraction != targetFraction) {
+                settleSelection()
+                applyFrame()
+                host.requestLayout()
+            }
+        }
         initialized = false
         selectionPending = true
         animateSelection = false
     }
 
+    fun onFinishedWakingUp() {
+        if (dozeAmount == 0f && !holdsSelection) resumeSelection()
+    }
+
     fun onDozeAmountChanged(amount: Float) {
         val next = amount.coerceIn(0f, 1f)
         if (next == dozeAmount) return
+        val previous = dozeAmount
         val wasLayoutActive = isLayoutActive
         if (next > 0f) cancelAnimation()
+        if (host.isClockDozing || next > previous) resetClockMakerJelly()
         if (next > 0f || dozeAmount == 1f) {
-            smallFraction = if (hasNotifications) 1f else 0f
+            settleSelection(hold = next < 1f && previous < 1f)
             selectionPending = false
         }
         dozeAmount = next
+        if (next == 0f) resumeSelection()
         applyFrame()
         host.updateClockVisibility()
-        host.requestLayout()
+        if (next == 0f || next == 1f || previous == 0f || previous == 1f || !rendersAodTransition) {
+            host.requestLayout()
+        }
         if (wasLayoutActive != isLayoutActive)
             host.onDynamicClockLayoutChanged?.invoke()
+        if (previous > ClockJellyAnimator.AOD_WAKE_THRESHOLD &&
+            next <= ClockJellyAnimator.AOD_WAKE_THRESHOLD &&
+            enabled && host.isAodAnimEnabled &&
+            !host.isClockDozing && !host.isKeyguardDismissing && host.isClockSwitchingVisible) {
+            playDynamicJelly(activeClock, ClockJellyAnimator.Impulse.AOD_WAKE)
+        }
     }
 
     fun applyNativeClockConstraints(constraints: ConstraintSet, clock: ClockController?) {
@@ -238,6 +273,21 @@ internal class DynamicClockController(private val host: ClockStyle) {
         return lerp(dynamicHeight, aodHeight.toFloat(), dozeAmount).roundToInt().coerceAtLeast(0)
     }
 
+    private fun settleSelection(hold: Boolean = holdsSelection) {
+        smallFraction = if (hold) {
+            if (smallFraction >= 0.5f) 1f else 0f
+        } else {
+            targetFraction
+        }
+    }
+
+    private fun resumeSelection() {
+        if (!enabled || animator != null || smallFraction == targetFraction) return
+        selectionPending = true
+        animateSelection = host.isClockSwitchingVisible
+        host.invalidate()
+    }
+
     private fun applyPendingSelection(): Boolean {
         if (!host.isClockSwitchingVisible) {
             cancelAnimation()
@@ -245,7 +295,7 @@ internal class DynamicClockController(private val host: ClockStyle) {
             animateSelection = false
             return true
         }
-        if (!enabled || !switchingAllowed || host.isClockDozing || dozeAmount != 0f) return true
+        if (!enabled || !switchingAllowed || host.isClockEnteringDoze || dozeAmount != 0f) return true
         val small = smallClock ?: return true
         val large = largeClock ?: return true
         if (!small.isLaidOut || !large.isLaidOut || small.width <= 0 || large.width <= 0) return false
@@ -257,12 +307,13 @@ internal class DynamicClockController(private val host: ClockStyle) {
             return true
         }
         selectionPending = false
-        val target = if (hasNotifications) 1f else 0f
+        val target = targetFraction
         if (smallFraction == target) {
             initialized = true
             return true
         }
         cancelAnimation()
+        resetClockMakerJelly()
         if (!animateSelection || !ValueAnimator.areAnimatorsEnabled()) {
             smallFraction = target
             applyFrame()
@@ -275,19 +326,51 @@ internal class DynamicClockController(private val host: ClockStyle) {
             animation.duration = (DynamicClockSettings.TRANSITION_DURATION * abs(target - smallFraction))
                 .toLong().coerceAtLeast(80L)
             animation.interpolator = Interpolators.FAST_OUT_SLOW_IN
+            var jellyTriggered = false
+            val toSmall = target >= 0.5f
+            val targetClock = if (toSmall) small else large
+            val impulse = if (toSmall) {
+                ClockJellyAnimator.Impulse.TO_SMALL
+            } else {
+                ClockJellyAnimator.Impulse.TO_LARGE
+            }
+            fun triggerSwitchJellyIfReady(force: Boolean) {
+                if (jellyTriggered) return
+                if (!force) {
+                    val progress = if (canMorphLayouts) {
+                        if (toSmall) smallFraction else 1f - smallFraction
+                    } else {
+                        if (toSmall) faceFraction else 1f - faceFraction
+                    }
+                    if (progress < ClockJellyAnimator.SWITCH_TRIGGER_PROGRESS) return
+                }
+                if (dozeAmount == 0f && !host.isClockDozing && !host.isKeyguardDismissing &&
+                    switchingAllowed && host.isClockSwitchingVisible) {
+                    jellyTriggered = true
+                    playDynamicJelly(targetClock, impulse)
+                }
+            }
             animation.addUpdateListener {
                 if (animator !== animation) return@addUpdateListener
                 smallFraction = it.animatedValue as Float
                 applyFrame()
                 host.requestLayout()
+                triggerSwitchJellyIfReady(force = false)
             }
             animation.addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+
                 override fun onAnimationEnd(animation: Animator) {
                     if (animator !== animation) return
                     animator = null
                     smallFraction = target
                     applyFrame()
                     host.requestLayout()
+                    if (!cancelled) triggerSwitchJellyIfReady(force = true)
                 }
             })
             animation.start()
@@ -355,6 +438,7 @@ internal class DynamicClockController(private val host: ClockStyle) {
         } else restoreNativeClock()
         host.configureClockParallax(small, large, fraction, isAnimating)
         host.onClockSmallFraction?.invoke(smallFraction * (1f - dozeAmount))
+        jellyAnimator.syncTarget()
     }
 
     private fun updateNativeClockHeight() {
@@ -380,6 +464,26 @@ internal class DynamicClockController(private val host: ClockStyle) {
                 (nativeClockAlphas[it] ?: 1f) * host.alpha else 0f
         }
         managesNativeClock = false
+    }
+
+    private fun playDynamicJelly(pivotClock: ClockStyle?, impulse: ClockJellyAnimator.Impulse) {
+        val pivotFace = pivotClock?.takeIf { it.isClockMakerFace } ?: return
+        val pivotContainer = pivotFace.clockJellyContainer ?: return
+        val pivotContent = pivotFace.clockJellyContent ?: return
+        if (pivotContainer.width <= 0 || pivotContainer.height <= 0 || pivotContent.width <= 0) return
+        smallClock?.prepareForClockMakerJelly()
+        largeClock?.prepareForClockMakerJelly()
+        jellyAnimator.play(pivotContainer, pivotContent, impulse) {
+            activeClock?.takeIf { it.isClockMakerFace }?.clockJellyContainer
+        }
+    }
+
+    fun jellyTranslationYOffset(view: View): Float = jellyAnimator.translationYOffset(view)
+
+    fun resetClockMakerJelly() {
+        jellyAnimator.reset()
+        smallClock?.resetClockMakerJellyBounce()
+        largeClock?.resetClockMakerJellyBounce()
     }
 
     private fun cancelAnimation() {

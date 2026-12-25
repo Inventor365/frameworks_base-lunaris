@@ -20,7 +20,8 @@ enum class LunarisQsNotificationMediaStyle(val settingValue: Int) {
     NONE(0),
     ONE_UI(1),
     ALBUM_COVER(2),
-    ARTWORK(3);
+    ARTWORK(3),
+    COS(4);
 
     val isEnabled: Boolean
         get() = this != NONE

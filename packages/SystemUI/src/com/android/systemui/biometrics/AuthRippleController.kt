@@ -105,7 +105,6 @@ constructor(
 
     private var udfpsController: UdfpsController? = null
     private var udfpsRadius: Float = -1f
-    private var udfpsIconsInstalled = false
 
     private val isRippleEnabled: Boolean
         get() = Settings.System.getIntForUser(context.contentResolver,
@@ -149,9 +148,6 @@ constructor(
 
     @VisibleForTesting
     public override fun onViewAttached() {
-        udfpsIconsInstalled = com.android.internal.util.lunaris.Utils.isPackageInstalled(
-            sysuiContext, "com.lunaris.udfps.icons"
-        )
         authController.addCallback(authControllerCallback)
         updateRippleColor()
         updateUdfpsDependentParams()
@@ -347,10 +343,6 @@ constructor(
         }
     }
 
-    private fun shouldShowPressRipple(): Boolean =
-        !statusBarStateController.isDozing &&
-            UdfpsGlowRingDrawable.isDefaultIcon(sysuiContext, udfpsIconsInstalled)
-
     private fun showPressRipple() {
         updateSensorLocation()
         fingerprintSensorLocation?.let {
@@ -420,8 +412,9 @@ constructor(
             override fun onFingerDown() {
                 // only show dwell ripple for device entry
                 if (keyguardUpdateMonitor.isFingerprintDetectionRunning &&
-                        udfpsController?.isAnimationEnabled() == false) {
-                    if (shouldShowPressRipple()) showPressRipple() else showDwellRipple()
+                        udfpsController?.isAnimationEnabled() == false &&
+                        udfpsController?.isAnimationDisabledByUser() == false) {
+                    if (statusBarStateController.isDozing) showDwellRipple() else showPressRipple()
                 }
             }
 

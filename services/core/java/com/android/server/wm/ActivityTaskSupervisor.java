@@ -1215,7 +1215,7 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
         if (isTop) {
             ProcessFreezerManager freezer = ProcessFreezerManager.getInstance();
             if (freezer != null && freezer.useFreezerManager()) {
-                freezer.startFreeze(r.processName, ProcessFreezerManager.COLD_LAUNCH_FREEZE);
+                freezer.startFreeze(r.packageName, ProcessFreezerManager.COLD_LAUNCH_FREEZE);
             }
         }
         mService.startProcessAsync(r, knownToBeDead, isTop,

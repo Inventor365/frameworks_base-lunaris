@@ -22,6 +22,7 @@ import android.util.AttributeSet;
 
 import com.android.axion.blur.AxBlurBackgroundRenderer;
 import com.android.axion.blur.AxBlurColors;
+import com.android.axion.blur.model.AxBackdropBlurSettingsSpec;
 import com.android.systemui.common.ui.view.LaunchableConstraintLayout;
 
 public class GlobalActionsBlurConstraintLayout extends LaunchableConstraintLayout {
@@ -29,7 +30,7 @@ public class GlobalActionsBlurConstraintLayout extends LaunchableConstraintLayou
 
     public GlobalActionsBlurConstraintLayout(Context context, AttributeSet attrs) {
         super(context, attrs);
-        mBackdropBlur = new AxBlurBackgroundRenderer(this);
+        mBackdropBlur = new AxBlurBackgroundRenderer(this, AxBackdropBlurSettingsSpec.powerMenu());
     }
 
     @Override

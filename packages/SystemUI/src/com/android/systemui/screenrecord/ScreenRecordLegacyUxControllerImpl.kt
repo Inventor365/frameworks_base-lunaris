@@ -23,9 +23,12 @@ import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.mediaprojection.MediaProjectionMetricsLogger
 import com.android.systemui.mediaprojection.devicepolicy.ScreenCaptureDevicePolicyResolver
 import com.android.systemui.mediaprojection.devicepolicy.ScreenCaptureDisabledDialogDelegate
+import com.android.systemui.screenrecord.data.model.ScreenRecordControlState
+import com.android.systemui.screenrecord.data.model.ScreenRecordPauseState
 import com.android.systemui.settings.UserTracker
 import dagger.Lazy
 import java.util.concurrent.Executor
+import java.util.function.Consumer
 
 /**
  * [ScreenRecordUxController] implementation of the existing screen recording workflow.
@@ -72,6 +75,12 @@ class ScreenRecordLegacyUxControllerImpl(
     override val isRecording: Boolean
         get() = recordingController.isRecording
 
+    override val pauseState: ScreenRecordPauseState
+        get() = recordingController.pauseState
+
+    override val controlState: ScreenRecordControlState
+        get() = recordingController.controlState
+
     /** @see RecordingController.getStopReason */
     @get:StopReason
     override val stopReason: Int
@@ -100,8 +109,26 @@ class ScreenRecordLegacyUxControllerImpl(
     }
 
     /** @see RecordingController.startCountdown */
-    override fun startCountdown(ms: Long, interval: Long, start: Runnable, stop: Runnable) {
-        recordingController.startCountdown(ms, interval, start, stop)
+    override fun startCountdown(
+        ms: Long,
+        interval: Long,
+        start: Runnable,
+        stop: Runnable,
+        setPaused: Consumer<Boolean>?,
+    ) {
+        recordingController.startCountdown(ms, interval, start, stop, setPaused)
+    }
+
+    override fun setAudioMuted(muted: Boolean) {
+        recordingController.setAudioMuted(muted)
+    }
+
+    override fun setCameraOn(on: Boolean) {
+        recordingController.setCameraOn(on)
+    }
+
+    override fun updateControlState(state: ScreenRecordControlState) {
+        recordingController.updateControlState(state)
     }
 
     /** @see RecordingController.cancelCountdown */
@@ -112,6 +139,14 @@ class ScreenRecordLegacyUxControllerImpl(
     /** @see RecordingController.stopRecording */
     override fun stopRecording(@StopReason stopReason: Int) {
         recordingController.stopRecording(stopReason)
+    }
+
+    override fun setPaused(paused: Boolean) {
+        recordingController.setPaused(paused)
+    }
+
+    override fun updatePaused(paused: Boolean) {
+        recordingController.updatePaused(paused)
     }
 
     /**

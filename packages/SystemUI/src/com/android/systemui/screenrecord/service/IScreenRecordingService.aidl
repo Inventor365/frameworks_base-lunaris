@@ -23,6 +23,7 @@ interface IScreenRecordingService {
 
     void setCallback(com.android.systemui.screenrecord.service.IScreenRecordingServiceCallback callback);
     void stopRecording(int reason);
+    void setPaused(boolean paused);
     void startRecording(
         in MediaProjectionCaptureTarget captureTarget,
         int audioSource,

@@ -407,6 +407,7 @@ final class ColorFade implements ScreenStateAnimator {
 
         if (mPrepared) {
             dismissResources();
+            destroyEglSurface();
             destroySurface();
             mPrepared = false;
         }
@@ -425,17 +426,18 @@ final class ColorFade implements ScreenStateAnimator {
         }
         if (mPrepared) {
             if (mCreatedResources) {
-                attachEglContext();
-                try {
-                    destroyScreenshotTexture();
-                    destroyGLShaders();
-                    destroyGLBuffers();
-                    destroyEglSurface();
-                } finally {
-                    detachEglContext();
+                if (attachEglContext()) {
+                    try {
+                        destroyScreenshotTexture();
+                        destroyGLShaders();
+                        destroyGLBuffers();
+                    } finally {
+                        detachEglContext();
+                    }
                 }
                 mCreatedResources = false;
             }
+            destroyEglSurface();
             destroySurface();
             mPrepared = false;
         }
@@ -764,7 +766,7 @@ final class ColorFade implements ScreenStateAnimator {
     }
 
     private void destroyEglSurface() {
-        if (mEglSurface != null) {
+        if (mEglDisplay != null && mEglSurface != null) {
             if (!EGL14.eglDestroySurface(mEglDisplay, mEglSurface)) {
                 logEglError("eglDestroySurface");
             }
@@ -827,7 +829,11 @@ final class ColorFade implements ScreenStateAnimator {
 
     private void destroyEglContext() {
         if (mEglDisplay != null && mEglContext != null) {
-            EGL14.eglDestroyContext(mEglDisplay, mEglContext);
+            EGL14.eglMakeCurrent(mEglDisplay,
+                    EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+            if (!EGL14.eglDestroyContext(mEglDisplay, mEglContext)) {
+                logEglError("eglDestroyContext");
+            }
             mEglContext = null;
         }
     }

@@ -840,7 +840,9 @@ public final class ProcessList implements ProcessStateController.ProcessLruUpdat
         @Override
         public ProcessRecord remove(String name, int uid) {
             final ProcessRecord r = super.remove(name, uid);
-            mService.mAtmInternal.onProcessRemoved(name, uid);
+            if (r != null) {
+                mService.mAtmInternal.onProcessRemoved(name, uid);
+            }
             return r;
         }
     }

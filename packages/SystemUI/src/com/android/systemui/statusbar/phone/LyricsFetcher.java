@@ -191,6 +191,37 @@ public class LyricsFetcher {
                 && TextUtils.equals(artist, mLastFetchedArtist);
     }
 
+    public boolean isTracking(String packageName) {
+        return mActiveController != null
+                && TextUtils.equals(packageName, mActiveController.getPackageName());
+    }
+
+    public void syncPackage(String packageName, Callback callback) {
+        if (mMediaSessionManager == null || !mCallbacks.contains(callback)
+                || isTracking(packageName) || isPlaying(mActiveController)) {
+            return;
+        }
+        ComponentName listenerComponent =
+                new ComponentName(mContext, com.android.systemui.statusbar.NotificationListener.class);
+        try {
+            for (MediaController controller
+                    : mMediaSessionManager.getActiveSessions(listenerComponent)) {
+                if (TextUtils.equals(packageName, controller.getPackageName())
+                        && isPlaying(controller)) {
+                    attachBestController(Collections.singletonList(controller));
+                    return;
+                }
+            }
+        } catch (SecurityException e) {
+            Log.e(TAG, "Missing notification listener access", e);
+        }
+    }
+
+    private static boolean isPlaying(MediaController controller) {
+        PlaybackState state = controller != null ? controller.getPlaybackState() : null;
+        return state != null && state.getState() == PlaybackState.STATE_PLAYING;
+    }
+
     private void replayCurrentStateTo(Callback callback) {
         if (!mCurrentLines.isEmpty()) {
             callback.onLyricPosition(mCurrentLines, mLastActiveIndex, false);

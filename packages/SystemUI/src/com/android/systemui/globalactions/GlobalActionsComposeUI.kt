@@ -25,6 +25,8 @@ import android.database.ContentObserver
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemProperties
+import android.os.UserHandle
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
@@ -125,28 +127,38 @@ private fun rememberHapticClick(): () -> Unit {
     }
 }
 
+private fun isPowerMenuBlurEnabled(context: Context): Boolean {
+    val defaultDisabled = if (SystemProperties.getBoolean("ro.custom.blur.enable", true)) 0 else 1
+    val globalEnabled = Settings.Global.getInt(
+        context.contentResolver, Settings.Global.DISABLE_WINDOW_BLURS, defaultDisabled
+    ) == 0
+    val powerMenuEnabled = Settings.System.getIntForUser(
+        context.contentResolver, Settings.System.POWER_MENU_BLUR_ENABLED, 1, UserHandle.USER_CURRENT
+    ) != 0
+    return globalEnabled && powerMenuEnabled
+}
+
 @Composable
 private fun rememberWindowBlursEnabled(blurUtils: BlurUtils): Boolean {
     val context = LocalContext.current
-    var disabled by remember {
-        mutableStateOf(
-            Settings.Global.getInt(context.contentResolver,
-                Settings.Global.DISABLE_WINDOW_BLURS, 0) == 1
-        )
+    var enabled by remember {
+        mutableStateOf(isPowerMenuBlurEnabled(context))
     }
     DisposableEffect(context) {
-        val uri = Settings.Global.getUriFor(Settings.Global.DISABLE_WINDOW_BLURS)
+        val globalUri = Settings.Global.getUriFor(Settings.Global.DISABLE_WINDOW_BLURS)
+        val powerMenuUri = Settings.System.getUriFor(Settings.System.POWER_MENU_BLUR_ENABLED)
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                disabled = Settings.Global.getInt(
-                    context.contentResolver, Settings.Global.DISABLE_WINDOW_BLURS, 0
-                ) == 1
+                enabled = isPowerMenuBlurEnabled(context)
             }
         }
-        context.contentResolver.registerContentObserver(uri, false, observer)
+        context.contentResolver.registerContentObserver(globalUri, false, observer)
+        context.contentResolver.registerContentObserver(
+            powerMenuUri, false, observer, UserHandle.USER_CURRENT
+        )
         onDispose { context.contentResolver.unregisterContentObserver(observer) }
     }
-    return !disabled && blurUtils.supportsBlursOnWindows()
+    return enabled && blurUtils.supportsBlursOnWindows()
 }
 
 private fun getActionLabel(
@@ -200,7 +212,11 @@ class GlobalActionsComposeUI(
             addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
             WindowCompat.setDecorFitsSystemWindows(this, false)
 
-            setDimAmount(if (blurUtils.supportsBlursOnWindows()) 0.5f else 0.7f)
+            decorView.setTagInternal(com.android.internal.R.id.ax_dialog_blur_owned, true)
+            setDimAmount(
+                if (blurUtils.supportsBlursOnWindows() && isPowerMenuBlurEnabled(context)) 0.5f
+                else 0.7f
+            )
 
             setLayout(
                 WindowManager.LayoutParams.MATCH_PARENT,

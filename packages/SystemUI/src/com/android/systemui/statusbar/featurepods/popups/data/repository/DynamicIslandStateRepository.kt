@@ -16,11 +16,16 @@
 
 package com.android.systemui.statusbar.featurepods.popups.data.repository
 
+import android.app.NotificationManager
+import android.app.NotificationManager.Policy.SUPPRESSED_EFFECT_PEEK
 import android.os.UserHandle
+import android.service.notification.NotificationListenerService.Ranking
 import android.service.notification.StatusBarNotification
 import android.view.Display
 import com.android.systemui.dagger.SysUISingleton
+import com.android.systemui.islandevents.data.source.NotificationIslandManager
 import com.android.systemui.islandevents.shared.CallNotificationInfo
+import com.android.systemui.statusbar.NotificationListener
 import com.android.systemui.statusbar.NotificationLockscreenUserManager
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,15 +34,21 @@ import kotlinx.coroutines.flow.update
 
 data class DynamicIslandState(
     val canShowCalls: Boolean = false,
+    val canShowNotifications: Boolean = false,
     val callNotificationKeys: Set<String> = emptySet(),
     val isScreenRecordingShown: Boolean = false,
     val notificationKeys: Set<String> = emptySet(),
+    val isScreenRecordingDismissed: Boolean = false,
+    val dismissedNotificationKeys: Set<String> = emptySet(),
 )
 
 @SysUISingleton
 class DynamicIslandStateRepository
 @Inject
-constructor(private val lockscreenUserManager: NotificationLockscreenUserManager) {
+constructor(
+    private val lockscreenUserManager: NotificationLockscreenUserManager,
+    private val notificationListener: NotificationListener,
+) {
     private val mutableStates = MutableStateFlow<Map<Int, DynamicIslandState>>(emptyMap())
     val states = mutableStates.asStateFlow()
 
@@ -51,11 +62,26 @@ constructor(private val lockscreenUserManager: NotificationLockscreenUserManager
 
     fun shouldSuppressCallHeadsUp(sbn: StatusBarNotification): Boolean {
         val state = states.value[Display.DEFAULT_DISPLAY] ?: return false
-        if (!state.canShowCalls) return false
-        if (sbn.userId != UserHandle.USER_ALL && !lockscreenUserManager.isCurrentProfile(sbn.userId)) {
+        return state.canShowCalls && isForCurrentUser(sbn) && CallNotificationInfo.from(sbn) != null
+    }
+
+    fun canAlert(sbn: StatusBarNotification): Boolean {
+        if (!NotificationIslandManager.isPresentedAsAlert(sbn) || sbn.notification.isSilent) {
             return false
         }
-
-        return CallNotificationInfo.from(sbn) != null
+        val ranking = Ranking()
+        if (notificationListener.currentRanking?.getRanking(sbn.key, ranking) != true) return false
+        return ranking.importance >= NotificationManager.IMPORTANCE_DEFAULT &&
+            ranking.suppressedVisualEffects and SUPPRESSED_EFFECT_PEEK == 0
     }
+
+    fun shouldSuppressNotificationHeadsUp(sbn: StatusBarNotification): Boolean {
+        val state = states.value[Display.DEFAULT_DISPLAY] ?: return false
+        if (!state.canShowNotifications || !isForCurrentUser(sbn)) return false
+        return canAlert(sbn) ||
+            (sbn.key in state.notificationKeys && !NotificationIslandManager.needsHeadsUp(sbn))
+    }
+
+    private fun isForCurrentUser(sbn: StatusBarNotification): Boolean =
+        sbn.userId == UserHandle.USER_ALL || lockscreenUserManager.isCurrentProfile(sbn.userId)
 }

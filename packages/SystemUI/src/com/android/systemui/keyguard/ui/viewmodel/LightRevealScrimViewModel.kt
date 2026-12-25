@@ -17,11 +17,13 @@
 package com.android.systemui.keyguard.ui.viewmodel
 
 import com.android.systemui.keyguard.domain.interactor.LightRevealScrimInteractor
+import com.android.systemui.keyguard.shared.model.LiquidGlassWallpaperZoom
 import com.android.systemui.statusbar.LightRevealEffect
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import org.lunaris.clockmaker.LiquidGlassWallpaper
 
 /**
  * Models UI state for the light reveal scrim, which is used during screen on and off animations to
@@ -32,6 +34,9 @@ class LightRevealScrimViewModel
 constructor(private val interactor: LightRevealScrimInteractor) {
     val lightRevealEffect: Flow<LightRevealEffect> = interactor.lightRevealEffect
     val revealAmount: Flow<Float> = interactor.revealAmount
+    val liquidGlassWallpaper: Flow<LiquidGlassWallpaper?> = interactor.liquidGlassWallpaper
+    val liquidGlassWallpaperZoom: Flow<LiquidGlassWallpaperZoom> =
+        interactor.liquidGlassWallpaperZoom
 
     /** Max alpha for the scrim + whether to animate the change */
     val maxAlpha: Flow<Pair<Float, Boolean>> =

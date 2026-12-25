@@ -24,6 +24,9 @@ import android.graphics.Color
 import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Looper
+import android.os.SystemClock
+import android.os.UserHandle
+import android.provider.Settings
 import android.util.Log
 import android.util.MathUtils
 import android.view.View
@@ -34,15 +37,24 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
 import com.android.app.animation.Interpolators
+import com.android.internal.dynamicanimation.animation.DynamicAnimation
+import com.android.internal.dynamicanimation.animation.SpringAnimation
+import com.android.internal.dynamicanimation.animation.SpringForce
 import com.android.internal.jank.Cuj.CujType
 import com.android.internal.jank.InteractionJankMonitor
 import com.android.systemui.Flags
 import com.android.systemui.animation.DialogTransitionAnimator.Companion.COLLAPSE_SPRING_PARAMS
 import com.android.systemui.animation.DialogTransitionAnimator.Companion.LAUNCH_SPRING_PARAMS
+import com.android.systemui.animation.DialogTransitionAnimator.Companion.STOCK_LAUNCH_SPRING_PARAMS
 import com.android.systemui.util.maybeForceFullscreen
 import com.android.systemui.util.registerAnimationOnBackInvoked
 import java.util.concurrent.Executor
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 private const val TAG = "DialogTransitionAnimator"
 
@@ -68,15 +80,52 @@ constructor(
             mainExecutor,
             TIMINGS,
             INTERPOLATORS,
-            ActivityTransitionAnimator.SPRING_TIMINGS,
-            ActivityTransitionAnimator.SPRING_INTERPOLATORS,
+            DIALOG_SPRING_TIMINGS,
+            DIALOG_SPRING_INTERPOLATORS,
         ),
     private val isForTesting: Boolean = false,
 ) {
+    private val stockTransitionAnimator: TransitionAnimator by lazy {
+        if (isForTesting) {
+            transitionAnimator
+        } else {
+            TransitionAnimator(
+                mainExecutor,
+                TIMINGS,
+                INTERPOLATORS,
+                ActivityTransitionAnimator.SPRING_TIMINGS,
+                ActivityTransitionAnimator.SPRING_INTERPOLATORS,
+            )
+        }
+    }
+
     companion object {
         private val TIMINGS = ActivityTransitionAnimator.TIMINGS
 
+        private val DIALOG_SPRING_TIMINGS =
+            TransitionAnimator.SpringTimings(
+                contentBeforeFadeOutDelay = 0f,
+                contentBeforeFadeOutDuration = 0.28f,
+                contentAfterFadeInDelay = 0.28f,
+                contentAfterFadeInDuration = 0.22f,
+            )
+
+        private val DIALOG_SPRING_INTERPOLATORS =
+            ActivityTransitionAnimator.SPRING_INTERPOLATORS.copy(
+                contentAfterFadeInInterpolator = Interpolators.LINEAR_OUT_SLOW_IN
+            )
+
         internal val LAUNCH_SPRING_PARAMS =
+            TransitionAnimator.SpringParams(
+                centerXStiffness = 950f,
+                centerXDampingRatio = 0.92f,
+                centerYStiffness = 950f,
+                centerYDampingRatio = 0.92f,
+                scaleStiffness = 900f,
+                scaleDampingRatio = 0.90f,
+            )
+
+        internal val STOCK_LAUNCH_SPRING_PARAMS =
             TransitionAnimator.SpringParams(
                 centerXStiffness = 700f,
                 centerXDampingRatio = 1.1f,
@@ -352,9 +401,19 @@ constructor(
             return true
         }
 
+        val bounceEnabled =
+            Settings.System.getIntForUser(
+                dialog.context.contentResolver,
+                Settings.System.DIALOG_BOUNCE_ANIMATION,
+                1,
+                UserHandle.USER_CURRENT,
+            ) != 0
+
         val animatedDialog =
             AnimatedDialog(
-                transitionAnimator = transitionAnimator,
+                transitionAnimator =
+                    if (bounceEnabled) transitionAnimator else stockTransitionAnimator,
+                bounceEnabled = bounceEnabled,
                 callback = callback,
                 interactionJankMonitor = interactionJankMonitor,
                 controller = controller,
@@ -496,6 +555,7 @@ constructor(
 
                 // Make sure the dialog is not dismissed during the animation.
                 disableDialogDismiss()
+                animatedDialog.cancelLaunchEndJellySettle()
 
                 // If this dialog was shown from a cascade of other dialogs, make sure those ones
                 // are dismissed too.
@@ -589,6 +649,7 @@ data class DialogCuj(@CujType val cujType: Int, val tag: String? = null)
 
 private class AnimatedDialog(
     private val transitionAnimator: TransitionAnimator,
+    private val bounceEnabled: Boolean,
     private val callback: DialogTransitionAnimator.Callback,
     private val interactionJankMonitor: InteractionJankMonitor,
 
@@ -670,6 +731,20 @@ private class AnimatedDialog(
     private var dialogTouchInterceptorView: ViewGroup? = null
 
     private var hasInstrumentedJank = false
+
+    private var launchJellyStarted = false
+    private var launchJellyStartTimeMs = 0L
+    private var launchJellyScaleX: SpringAnimation? = null
+    private var launchJellyScaleY: SpringAnimation? = null
+    private var launchJellyTarget: View? = null
+    private val launchJellyDetachListener =
+        object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+
+            override fun onViewDetachedFromWindow(v: View) {
+                cancelLaunchEndJellySettle()
+            }
+        }
 
     fun start() {
         // Create the dialog so that its onCreate() method is called, which usually sets the dialog
@@ -913,8 +988,133 @@ private class AnimatedDialog(
                 if (Flags.qsTileTransitionInteractionRefinement()) {
                     dialogTouchInterceptorView?.visibility = View.GONE
                 }
+                if (bounceEnabled && !dismissRequested) {
+                    dialogContentWithBackground?.let(::continueLaunchJellySettle)
+                }
             },
         )
+    }
+
+    private fun continueLaunchJellySettle(target: View) {
+        if (forceDisableSynchronization || dismissRequested || isDismissing || !dialog.isShowing) {
+            return
+        }
+        if (!ValueAnimator.areAnimatorsEnabled() || Looper.myLooper() == null) {
+            return
+        }
+        if (!target.isAttachedToWindow || target.width <= 0 || target.height <= 0) {
+            return
+        }
+        if (decorView.width > 0 && decorView.height > 0 &&
+            target.width >= decorView.width && target.height >= decorView.height
+        ) {
+            return
+        }
+
+        val startScaleX: Float
+        val startVelocityX: Float
+        val startScaleY: Float
+        val startVelocityY: Float
+        if (launchJellyStarted) {
+            val elapsedSec =
+                ((SystemClock.uptimeMillis() - launchJellyStartTimeMs).coerceAtLeast(0L)) / 1000.0
+            startScaleX = evaluateJellyScaleX(elapsedSec)
+            startVelocityX = evaluateJellyVelocityX(elapsedSec)
+            startScaleY = evaluateJellyScaleY(elapsedSec)
+            startVelocityY = evaluateJellyVelocityY(elapsedSec)
+            if (abs(startScaleX - 1f) < LAUNCH_JELLY_SETTLE_EPSILON &&
+                abs(startVelocityX) < LAUNCH_JELLY_VELOCITY_EPSILON &&
+                abs(startScaleY - 1f) < LAUNCH_JELLY_SETTLE_EPSILON &&
+                abs(startVelocityY) < LAUNCH_JELLY_VELOCITY_EPSILON
+            ) {
+                launchJellyStarted = false
+                launchJellyStartTimeMs = 0L
+                return
+            }
+        } else {
+            startScaleX = 1f
+            startVelocityX = LAUNCH_JELLY_SCALE_X_VELOCITY
+            startScaleY = 1f
+            startVelocityY = LAUNCH_JELLY_SCALE_Y_VELOCITY
+        }
+
+        cancelLaunchEndJellySettle()
+
+        (target.parent as? ViewGroup)?.let { parent ->
+            if (parent.clipChildren) {
+                parent.clipChildren = false
+            }
+        }
+        target.pivotX = target.width / 2f
+        target.pivotY = target.height / 2f
+        target.scaleX = startScaleX
+        target.scaleY = startScaleY
+
+        launchJellyTarget = target
+        target.addOnAttachStateChangeListener(launchJellyDetachListener)
+
+        val endListener =
+            DynamicAnimation.OnAnimationEndListener { _, canceled, _, _ ->
+                if (!canceled && launchJellyScaleX?.isRunning != true &&
+                    launchJellyScaleY?.isRunning != true
+                ) {
+                    val settledTarget = launchJellyTarget
+                    launchJellyTarget = null
+                    launchJellyScaleX = null
+                    launchJellyScaleY = null
+                    settledTarget?.removeOnAttachStateChangeListener(launchJellyDetachListener)
+                    settledTarget?.scaleX = 1f
+                    settledTarget?.scaleY = 1f
+                    settledTarget?.resetPivot()
+                }
+            }
+
+        val sx =
+            SpringAnimation(target, DynamicAnimation.SCALE_X, 1f).apply {
+                spring =
+                    SpringForce(1f).apply {
+                        stiffness = LAUNCH_JELLY_SCALE_X_STIFFNESS
+                        dampingRatio = LAUNCH_JELLY_SCALE_DAMPING
+                    }
+                setStartValue(startScaleX)
+                setStartVelocity(startVelocityX)
+                addEndListener(endListener)
+            }
+        val sy =
+            SpringAnimation(target, DynamicAnimation.SCALE_Y, 1f).apply {
+                spring =
+                    SpringForce(1f).apply {
+                        stiffness = LAUNCH_JELLY_SCALE_Y_STIFFNESS
+                        dampingRatio = LAUNCH_JELLY_SCALE_DAMPING
+                    }
+                setStartValue(startScaleY)
+                setStartVelocity(startVelocityY)
+                addEndListener(endListener)
+            }
+
+        launchJellyScaleX = sx
+        launchJellyScaleY = sy
+        sx.animateToFinalPosition(1f)
+        sy.animateToFinalPosition(1f)
+    }
+
+    fun cancelLaunchEndJellySettle() {
+        launchJellyStarted = false
+        launchJellyStartTimeMs = 0L
+        val sx = launchJellyScaleX
+        val sy = launchJellyScaleY
+        val target = launchJellyTarget
+        launchJellyScaleX = null
+        launchJellyScaleY = null
+        launchJellyTarget = null
+        sx?.cancel()
+        sy?.cancel()
+        if (target != null) {
+            target.removeOnAttachStateChangeListener(launchJellyDetachListener)
+            target.scaleX = 1f
+            target.scaleY = 1f
+            target.resetPivot()
+        }
     }
 
     fun isDialogDismissing(): Boolean = isDismissing
@@ -942,6 +1142,7 @@ private class AnimatedDialog(
         }
 
         isDismissing = true
+        cancelLaunchEndJellySettle()
         hideDialogIntoView { animationRan: Boolean ->
             if (animationRan) {
                 // Instantly dismiss the dialog if we ran the animation into view. If it was
@@ -1039,6 +1240,11 @@ private class AnimatedDialog(
         startController.transitionContainer = decorView
         endController.transitionContainer = decorView
 
+        val isOpening = isLaunching
+        if (isOpening) {
+            launchJellyStarted = false
+            launchJellyStartTimeMs = 0L
+        }
         val endState = endController.createAnimatorState()
         var animationEnded = false
         val controller =
@@ -1107,6 +1313,36 @@ private class AnimatedDialog(
 
                     // The end view is visible only iff the starting view is not visible.
                     state.visible = !state.visible
+                    if (
+                        bounceEnabled &&
+                            isOpening &&
+                            endController is GhostedViewTransitionAnimatorController
+                    ) {
+                        if (!forceDisableSynchronization &&
+                            ValueAnimator.areAnimatorsEnabled() && state.visible
+                        ) {
+                            if (!launchJellyStarted && progress >= LAUNCH_JELLY_TRIGGER_PROGRESS) {
+                                val isFullScreenTarget =
+                                    decorView.width > 0 && decorView.height > 0 &&
+                                        endState.width >= decorView.width &&
+                                        endState.height >= decorView.height
+                                if (!isFullScreenTarget) {
+                                    launchJellyStarted = true
+                                    launchJellyStartTimeMs = SystemClock.uptimeMillis()
+                                }
+                            }
+                            if (launchJellyStarted) {
+                                val elapsedSec =
+                                    ((SystemClock.uptimeMillis() - launchJellyStartTimeMs)
+                                        .coerceAtLeast(0L)) / 1000.0
+                                endController.jellyScaleX = evaluateJellyScaleX(elapsedSec)
+                                endController.jellyScaleY = evaluateJellyScaleY(elapsedSec)
+                            }
+                        } else {
+                            endController.jellyScaleX = 1f
+                            endController.jellyScaleY = 1f
+                        }
+                    }
                     endController.onTransitionAnimationProgress(state, progress, linearProgress)
 
                     if (Flags.qsTileTransitionInteractionRefinement()) {
@@ -1132,7 +1368,12 @@ private class AnimatedDialog(
                 { endController.createAnimatorState() },
                 originalDialogBackgroundColor,
                 startVelocity = PointF(0f, 0f),
-                springParams = if (isLaunching) LAUNCH_SPRING_PARAMS else COLLAPSE_SPRING_PARAMS,
+                springParams =
+                    when {
+                        !isLaunching -> COLLAPSE_SPRING_PARAMS
+                        bounceEnabled -> LAUNCH_SPRING_PARAMS
+                        else -> STOCK_LAUNCH_SPRING_PARAMS
+                    },
                 useDynamicPivot = true,
             )
         if (!isLaunching && !animationEnded) {
@@ -1283,6 +1524,7 @@ private class AnimatedDialog(
     }
 
     fun prepareForStackDismiss() {
+        cancelLaunchEndJellySettle()
         if (parentAnimatedDialog == null) {
             return
         }
@@ -1290,5 +1532,58 @@ private class AnimatedDialog(
         parentAnimatedDialog.dialog.hide()
         parentAnimatedDialog.prepareForStackDismiss()
         parentAnimatedDialog.dialog.dismiss()
+    }
+
+    companion object {
+        private const val LAUNCH_JELLY_TRIGGER_PROGRESS = 0.82f
+        private const val LAUNCH_JELLY_SETTLE_EPSILON = 0.002f
+        private const val LAUNCH_JELLY_VELOCITY_EPSILON = 0.05f
+        private const val LAUNCH_JELLY_SCALE_X_STIFFNESS = 480f
+        private const val LAUNCH_JELLY_SCALE_Y_STIFFNESS = 430f
+        private const val LAUNCH_JELLY_SCALE_DAMPING = 0.39f
+        private const val LAUNCH_JELLY_SCALE_X_VELOCITY = 1.25f
+        private const val LAUNCH_JELLY_SCALE_Y_VELOCITY = -1.05f
+
+        private val LAUNCH_JELLY_W0_X = sqrt(LAUNCH_JELLY_SCALE_X_STIFFNESS.toDouble())
+        private val LAUNCH_JELLY_DECAY_X = -LAUNCH_JELLY_SCALE_DAMPING * LAUNCH_JELLY_W0_X
+        private val LAUNCH_JELLY_OMEGA_D_X =
+            LAUNCH_JELLY_W0_X *
+                sqrt(1.0 - LAUNCH_JELLY_SCALE_DAMPING.toDouble() * LAUNCH_JELLY_SCALE_DAMPING)
+        private val LAUNCH_JELLY_COEF_B_X = LAUNCH_JELLY_SCALE_X_VELOCITY / LAUNCH_JELLY_OMEGA_D_X
+
+        private val LAUNCH_JELLY_W0_Y = sqrt(LAUNCH_JELLY_SCALE_Y_STIFFNESS.toDouble())
+        private val LAUNCH_JELLY_DECAY_Y = -LAUNCH_JELLY_SCALE_DAMPING * LAUNCH_JELLY_W0_Y
+        private val LAUNCH_JELLY_OMEGA_D_Y =
+            LAUNCH_JELLY_W0_Y *
+                sqrt(1.0 - LAUNCH_JELLY_SCALE_DAMPING.toDouble() * LAUNCH_JELLY_SCALE_DAMPING)
+        private val LAUNCH_JELLY_COEF_B_Y = LAUNCH_JELLY_SCALE_Y_VELOCITY / LAUNCH_JELLY_OMEGA_D_Y
+
+        private fun evaluateJellyScaleX(tSec: Double): Float {
+            val env = exp(LAUNCH_JELLY_DECAY_X * tSec)
+            return (1.0 + env * LAUNCH_JELLY_COEF_B_X * sin(LAUNCH_JELLY_OMEGA_D_X * tSec))
+                .toFloat()
+        }
+
+        private fun evaluateJellyVelocityX(tSec: Double): Float {
+            val env = exp(LAUNCH_JELLY_DECAY_X * tSec)
+            val angle = LAUNCH_JELLY_OMEGA_D_X * tSec
+            return (env * LAUNCH_JELLY_COEF_B_X *
+                (LAUNCH_JELLY_DECAY_X * sin(angle) + LAUNCH_JELLY_OMEGA_D_X * cos(angle)))
+                .toFloat()
+        }
+
+        private fun evaluateJellyScaleY(tSec: Double): Float {
+            val env = exp(LAUNCH_JELLY_DECAY_Y * tSec)
+            return (1.0 + env * LAUNCH_JELLY_COEF_B_Y * sin(LAUNCH_JELLY_OMEGA_D_Y * tSec))
+                .toFloat()
+        }
+
+        private fun evaluateJellyVelocityY(tSec: Double): Float {
+            val env = exp(LAUNCH_JELLY_DECAY_Y * tSec)
+            val angle = LAUNCH_JELLY_OMEGA_D_Y * tSec
+            return (env * LAUNCH_JELLY_COEF_B_Y *
+                (LAUNCH_JELLY_DECAY_Y * sin(angle) + LAUNCH_JELLY_OMEGA_D_Y * cos(angle)))
+                .toFloat()
+        }
     }
 }

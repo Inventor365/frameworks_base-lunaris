@@ -231,6 +231,10 @@
     <item type="id" name="keyguard_root_view" />
     <item type="id" name="ax_dynamic_bar_keyguard_chip" />
     <item type="id" name="ax_dynamic_bar_keyguard_dismiss_area" />
+    <item type="id" name="lockscreen_stack_start_area" />
+    <item type="id" name="lockscreen_stack_end_area" />
+    <item type="id" name="lockscreen_stack_pill_area" />
+    <item type="id" name="lockscreen_stack_show_less" />
     <item type="id" name="keyguard_settings_button" />
     <item type="id" name="nssl_guideline" />
     <item type="id" name="nssl_placeholder" />
@@ -336,4 +340,6 @@
     <item type="id" name="keyguard_app_widget_anchor" />
     <item type="id" name="dynamic_clock_ls" />
     <item type="id" name="keyguard_depth_wallpaper_layer" />
+    <item type="id" name="music_clock" />
+    <item type="id" name="music_clock_notification_barrier" />
 </resources>

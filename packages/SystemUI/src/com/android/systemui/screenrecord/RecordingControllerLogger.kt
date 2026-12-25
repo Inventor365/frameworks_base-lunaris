@@ -44,6 +44,14 @@ constructor(
             { "Update intent has state. isRecording=$bool1" },
         )
 
+    fun logPausedUpdated(isPaused: Boolean) =
+        logger.log(
+            TAG,
+            LogLevel.DEBUG,
+            { bool1 = isPaused },
+            { "Updating paused state. isPaused=$bool1" },
+        )
+
     fun logIntentMissingState() =
         logger.log(TAG, LogLevel.ERROR, {}, { "Received update intent with no state" })
 

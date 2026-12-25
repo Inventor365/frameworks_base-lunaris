@@ -33,6 +33,7 @@ import android.content.res.Resources;
 import android.database.ContentObserver;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.Outline;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -48,13 +49,18 @@ import android.provider.Settings;
 import android.util.AttributeSet;
 import android.util.IndentingPrintWriter;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+
+import com.android.app.animation.Interpolators;
 
 import com.android.internal.graphics.ColorUtils;
 import com.android.systemui.common.shared.colors.SurfaceEffectColors;
@@ -83,10 +89,19 @@ import java.util.function.Consumer;
 public class FooterView extends StackScrollerDecorView {
     private static final String TAG = "FooterView";
 
+    public static final int LAYOUT_NORMAL = 0;
+    public static final int LAYOUT_SIDE = 1;
+    public static final int LAYOUT_FLOATING_BOTTOM = 2;
+
+    private static final float FLOATING_HIDDEN_SCALE = 0.85f;
+    private static final float FLOATING_PRESSED_SCALE = 0.92f;
+    private static final long FLOATING_PRESS_DOWN_MS = 90L;
+    private static final long FLOATING_PRESS_UP_MS = 180L;
+
     private FooterViewButton mClearAllButton;
     private ImageButton mSideClearAllButton;
     private View mFooterButtons;
-    private boolean mSideLayout;
+    private int mFloatingLayoutMode = LAYOUT_NORMAL;
     private boolean mFooterLabelVisible;
     private int mContentPaddingTop;
     private FooterViewButton mManageOrHistoryButton;
@@ -161,29 +176,121 @@ public class FooterView extends StackScrollerDecorView {
     }
 
     public boolean isSideLayout() {
-        return mSideLayout;
+        return mFloatingLayoutMode == LAYOUT_SIDE;
+    }
+
+    public boolean isBottomFloatingLayout() {
+        return mFloatingLayoutMode == LAYOUT_FLOATING_BOTTOM;
+    }
+
+    public boolean isFloatingClearAllLayout() {
+        return mFloatingLayoutMode != LAYOUT_NORMAL;
     }
 
     public void setSideLayout(boolean sideLayout) {
-        if (mSideLayout == sideLayout) return;
+        setFloatingLayoutMode(sideLayout ? LAYOUT_SIDE : LAYOUT_NORMAL);
+    }
+
+    public void setFloatingLayoutMode(int mode) {
+        if (mFloatingLayoutMode == mode) return;
+        boolean wasFloating = isFloatingClearAllLayout();
+        boolean isFloating = mode != LAYOUT_NORMAL;
+        int prevButtonSize = getFloatingButtonSizePx();
         boolean clearAllVisible = isSecondaryVisible();
-        setSecondaryVisible(false, false, null);
-        mSideLayout = sideLayout;
-        mSecondaryView = sideLayout ? mSideClearAllButton : mClearAllButton;
-        mFooterButtons.setVisibility(sideLayout ? GONE : VISIBLE);
-        mSideClearAllButton.setVisibility(sideLayout ? INVISIBLE : GONE);
-        mContent.setPadding(mContent.getPaddingLeft(), sideLayout ? 0 : mContentPaddingTop,
+        if (wasFloating != isFloating) {
+            setSecondaryVisible(false, false, null);
+        }
+        mFloatingLayoutMode = mode;
+        mSecondaryView = isFloating ? mSideClearAllButton : mClearAllButton;
+        mFooterButtons.setVisibility(isFloating ? GONE : VISIBLE);
+        if (!isFloating) {
+            mSideClearAllButton.animate().cancel();
+            mSideClearAllButton.setScaleX(1f);
+            mSideClearAllButton.setScaleY(1f);
+            mSideClearAllButton.setVisibility(GONE);
+            mContent.animate().cancel();
+            mContent.setScaleX(1f);
+            mContent.setScaleY(1f);
+        } else if (!wasFloating) {
+            mSideClearAllButton.setVisibility(INVISIBLE);
+        }
+        mContent.setPadding(mContent.getPaddingLeft(), isFloating ? 0 : mContentPaddingTop,
                 mContent.getPaddingRight(), mContent.getPaddingBottom());
-        mContent.setMinimumHeight(sideLayout ? getResources().getDimensionPixelSize(
-                R.dimen.notification_side_clear_all_size) : 0);
+        updateFloatingButtonDimensions();
         setFooterLabelVisible(mFooterLabelVisible);
-        setSecondaryVisible(clearAllVisible, false, null);
+        if (wasFloating != isFloating) {
+            setSecondaryVisible(clearAllVisible, false, null);
+        }
+        if (isFloating && prevButtonSize != getFloatingButtonSizePx()
+                && (QsCosTileBackground.isEnabled(mContext) || mTileBackgroundGradient != null)) {
+            updateColors();
+        }
         requestLayout();
+    }
+
+    private int getFloatingButtonSizePx() {
+        return getResources().getDimensionPixelSize(
+                mFloatingLayoutMode == LAYOUT_FLOATING_BOTTOM
+                        ? R.dimen.separate_shade_clear_all_size
+                        : R.dimen.notification_side_clear_all_size);
+    }
+
+    private void updateFloatingButtonDimensions() {
+        if (mSideClearAllButton == null || mContent == null) return;
+        boolean floating = isFloatingClearAllLayout();
+        int buttonSize = getFloatingButtonSizePx();
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mSideClearAllButton.getLayoutParams();
+        if (lp != null && (lp.width != buttonSize || lp.height != buttonSize)) {
+            lp.width = buttonSize;
+            lp.height = buttonSize;
+            mSideClearAllButton.setLayoutParams(lp);
+        }
+        mContent.setMinimumHeight(floating ? buttonSize : 0);
     }
 
     @Override
     public boolean hasNoContentHeight() {
-        return mSideLayout || super.hasNoContentHeight();
+        return isFloatingClearAllLayout() || super.hasNoContentHeight();
+    }
+
+    @Override
+    public void setContentVisible(boolean visible, boolean animate,
+            Consumer<Boolean> onAnimationEnded) {
+        boolean shouldScale = isFloatingClearAllLayout() && animate
+                && isContentVisible() != visible && mContent != null;
+        if (shouldScale && visible) {
+            mContent.setScaleX(FLOATING_HIDDEN_SCALE);
+            mContent.setScaleY(FLOATING_HIDDEN_SCALE);
+        }
+        super.setContentVisible(visible, animate, onAnimationEnded);
+        if (mContent == null) return;
+        if (shouldScale) {
+            float targetScale = visible ? 1f : FLOATING_HIDDEN_SCALE;
+            mContent.animate().scaleX(targetScale).scaleY(targetScale);
+        } else if (!animate) {
+            mContent.setScaleX(1f);
+            mContent.setScaleY(1f);
+        }
+    }
+
+    @Override
+    protected void setSecondaryVisible(boolean visible, boolean animate,
+            Consumer<Boolean> onAnimationEnded) {
+        boolean shouldScale = isFloatingClearAllLayout() && animate
+                && isSecondaryVisible() != visible && mSideClearAllButton != null;
+        if (shouldScale && visible) {
+            mSideClearAllButton.setScaleX(FLOATING_HIDDEN_SCALE);
+            mSideClearAllButton.setScaleY(FLOATING_HIDDEN_SCALE);
+        }
+        super.setSecondaryVisible(visible, animate, onAnimationEnded);
+        if (mSideClearAllButton == null) return;
+        if (shouldScale) {
+            float targetScale = visible ? 1f : FLOATING_HIDDEN_SCALE;
+            mSideClearAllButton.animate().scaleX(targetScale).scaleY(targetScale);
+        } else if (!animate) {
+            mSideClearAllButton.setScaleX(1f);
+            mSideClearAllButton.setScaleY(1f);
+        }
     }
 
     /** See {@link this#setClearAllButtonVisible(boolean, boolean, Consumer)}. */
@@ -378,13 +485,43 @@ public class FooterView extends StackScrollerDecorView {
         mContentPaddingTop = mContent.getPaddingTop();
         mSideClearAllButton = new ImageButton(mContext);
         mSideClearAllButton.setImageResource(R.drawable.ic_close);
+        mSideClearAllButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         mSideClearAllButton.setContentDescription(
                 getContext().getString(R.string.accessibility_clear_all));
         mSideClearAllButton.setVisibility(GONE);
         mSideClearAllButton.setPadding(0, 0, 0, 0);
-        int sideButtonSize = getResources().getDimensionPixelSize(
-                R.dimen.notification_side_clear_all_size);
-        ((FrameLayout) mContent).addView(mSideClearAllButton,
+        mSideClearAllButton.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        mSideClearAllButton.setClipToOutline(true);
+        mSideClearAllButton.setElevation(0f);
+        mSideClearAllButton.setOutlineAmbientShadowColor(Color.TRANSPARENT);
+        mSideClearAllButton.setOutlineSpotShadowColor(Color.TRANSPARENT);
+        mSideClearAllButton.setOnTouchListener((v, event) -> {
+            if (!v.isClickable()) return false;
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                v.animate().scaleX(FLOATING_PRESSED_SCALE).scaleY(FLOATING_PRESSED_SCALE)
+                        .setDuration(FLOATING_PRESS_DOWN_MS)
+                        .setInterpolator(Interpolators.FAST_OUT_SLOW_IN)
+                        .start();
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                v.animate().scaleX(1f).scaleY(1f)
+                        .setDuration(FLOATING_PRESS_UP_MS)
+                        .setInterpolator(Interpolators.FAST_OUT_SLOW_IN)
+                        .start();
+            }
+            return false;
+        });
+        int sideButtonSize = getFloatingButtonSizePx();
+        setClipToPadding(false);
+        FrameLayout contentFrame = (FrameLayout) mContent;
+        contentFrame.setClipChildren(false);
+        contentFrame.setClipToPadding(false);
+        contentFrame.addView(mSideClearAllButton,
                 new FrameLayout.LayoutParams(sideButtonSize, sideButtonSize, Gravity.CENTER));
         if (NotifRedesignFooter.isEnabled()) {
             mSettingsButton = findViewById(R.id.settings_button);
@@ -401,7 +538,8 @@ public class FooterView extends StackScrollerDecorView {
     public void setFooterLabelVisible(boolean isVisible) {
         // Note: hiding the buttons is handled in the FooterViewModel
         mFooterLabelVisible = isVisible;
-        mSeenNotifsFooterTextView.setVisibility(isVisible && !mSideLayout ? VISIBLE : GONE);
+        mSeenNotifsFooterTextView.setVisibility(
+                isVisible && !isFloatingClearAllLayout() ? VISIBLE : GONE);
     }
 
     /** Set onClickListener for the notification settings button. */
@@ -476,6 +614,7 @@ public class FooterView extends StackScrollerDecorView {
             colorUpdateLogger.logTriggerEvent("Footer.onConfigurationChanged()");
         }
         super.onConfigurationChanged(newConfig);
+        updateFloatingButtonDimensions();
         updateColors();
         updateContent();
     }
@@ -508,11 +647,11 @@ public class FooterView extends StackScrollerDecorView {
         final boolean useGradient = gradient != null && gradient.getEnabled();
         if (cos || useGradient) {
             scHigh = cos ? SurfaceEffectColors.surfaceEffect2(mContext) : 0;
-            applyTileBackground(clearAllBg, scHigh, gradient);
-            applyTileBackground(sideClearAllBg, scHigh, gradient);
-            applyTileBackground(settingsBg, scHigh, gradient);
+            applyTileBackground(clearAllBg, scHigh, gradient, false);
+            applyTileBackground(sideClearAllBg, scHigh, gradient, true);
+            applyTileBackground(settingsBg, scHigh, gradient, false);
             if (historyBg != null) {
-                applyTileBackground(historyBg, scHigh, gradient);
+                applyTileBackground(historyBg, scHigh, gradient, false);
             }
         } else if (!notificationFooterBackgroundTintOptimization()) {
             if (notificationShadeBlur()) {
@@ -547,13 +686,20 @@ public class FooterView extends StackScrollerDecorView {
             }
         } else {
             scHigh = 0;
+            if (notificationShadeBlur() && mIsBlurSupported) {
+                Color backgroundColor = Color.valueOf(
+                        SurfaceEffectColors.surfaceEffect1(getContext()));
+                int tileBgRgb = ColorUtils.setAlphaComponent(backgroundColor.toArgb(), 0xFF);
+                sideClearAllBg.setAlpha((int) (backgroundColor.alpha() * 0xFF));
+                sideClearAllBg.setColorFilter(new PorterDuffColorFilter(tileBgRgb, SRC_ATOP));
+            }
         }
         if (!useGradient && gradient != null && gradient.getRim() != null) {
             final LunarisQsRimSettings rim = gradient.getRim();
-            applyTileRim(clearAllBg, rim);
-            applyTileRim(sideClearAllBg, rim);
-            applyTileRim(settingsBg, rim);
-            if (historyBg != null) applyTileRim(historyBg, rim);
+            applyTileRim(clearAllBg, rim, false);
+            applyTileRim(sideClearAllBg, rim, true);
+            applyTileRim(settingsBg, rim, false);
+            if (historyBg != null) applyTileRim(historyBg, rim, false);
         }
         final int buttonTextColor = useGradient ? gradient.getContentColorArgb() : onSurface;
         final ColorStateList buttonIconTint = ColorStateList.valueOf(buttonTextColor);
@@ -582,42 +728,59 @@ public class FooterView extends StackScrollerDecorView {
         }
     }
 
-    private void applyTileRim(Drawable background, LunarisQsRimSettings rim) {
+    private void applyTileRim(Drawable background, LunarisQsRimSettings rim, boolean circular) {
         RippleDrawable ripple = (RippleDrawable) background.mutate();
         InsetDrawable inset = (InsetDrawable) ripple.getDrawable(0);
         GradientDrawable fill = (GradientDrawable) inset.getDrawable();
         float density = getResources().getDisplayMetrics().density;
-        if (rim.getCornerRadiusDp() >= 0) {
+        if (!circular && rim.getCornerRadiusDp() >= 0) {
             fill.setCornerRadii(null);
             fill.setCornerRadius(rim.getCornerRadiusDp() * density);
         }
-        float[] radii = fill.getCornerRadii();
-        if (radii == null) {
+        float[] radii;
+        if (circular) {
             radii = new float[8];
-            java.util.Arrays.fill(radii, fill.getCornerRadius());
+            java.util.Arrays.fill(radii, getFloatingButtonSizePx() / 2f);
+        } else {
+            radii = fill.getCornerRadii();
+            if (radii == null) {
+                radii = new float[8];
+                java.util.Arrays.fill(radii, fill.getCornerRadius());
+            }
         }
         inset.setDrawable(null);
         inset.setDrawable(new NotificationTileRimDrawable(fill, rim, radii, density));
     }
 
     private void applyTileBackground(Drawable background, @ColorInt int cosColor,
-            @Nullable LunarisQsTileBackgroundGradient gradient) {
+            @Nullable LunarisQsTileBackgroundGradient gradient, boolean circular) {
         RippleDrawable ripple = (RippleDrawable) background.mutate();
         InsetDrawable inset = (InsetDrawable) ripple.getDrawable(0);
         GradientDrawable fill = (GradientDrawable) inset.getDrawable();
         if (gradient != null) {
             float density = getResources().getDisplayMetrics().density;
-            inset.setDrawable(new NotificationTileGradientDrawable(gradient, fill, 0, density));
+            NotificationTileGradientDrawable drawable =
+                    new NotificationTileGradientDrawable(gradient, fill, 0, density);
+            if (circular) {
+                float[] circleRadii = new float[8];
+                java.util.Arrays.fill(circleRadii, getFloatingButtonSizePx() / 2f);
+                drawable.setCornerRadii(circleRadii);
+            }
+            inset.setDrawable(drawable);
             return;
         }
         fill.setColor(cosColor);
         CosTileBorderDrawable border =
                 new CosTileBorderDrawable(getResources().getDisplayMetrics().density);
-        float[] radii = fill.getCornerRadii();
-        if (radii != null) {
-            border.setCornerRadii(radii);
+        if (circular) {
+            border.setCornerRadius(getFloatingButtonSizePx() / 2f);
         } else {
-            border.setCornerRadius(fill.getCornerRadius());
+            float[] radii = fill.getCornerRadii();
+            if (radii != null) {
+                border.setCornerRadii(radii);
+            } else {
+                border.setCornerRadius(fill.getCornerRadius());
+            }
         }
         inset.setDrawable(null);
         LayerDrawable layers = new LayerDrawable(new Drawable[] {fill, border});

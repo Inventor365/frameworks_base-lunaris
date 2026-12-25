@@ -1547,8 +1547,8 @@ public class AlarmManagerService extends SystemService {
                         alarm.repeatInterval);
                 setImplLocked(alarm.type, alarm.origWhen + delta, nextElapsed,
                         nextMaxElapsed - nextElapsed, alarm.repeatInterval, alarm.operation, null,
-                        null, alarm.flags, alarm.workSource, alarm.alarmClock, alarm.uid,
-                        alarm.packageName, null, EXACT_ALLOW_REASON_NOT_APPLICABLE);
+                        null, alarm.statsTag, alarm.flags, alarm.workSource, alarm.alarmClock,
+                        alarm.uid, alarm.packageName, null, EXACT_ALLOW_REASON_NOT_APPLICABLE);
                 // Kernel alarms will be rescheduled as needed in setImplLocked
             }
         }
@@ -2228,6 +2228,7 @@ public class AlarmManagerService extends SystemService {
             }
             maxElapsed = triggerElapsed + windowLength;
         }
+        final String statsTag = Alarm.makeTag(operation, listenerTag, type);
         synchronized (mLock) {
             if (DEBUG_BATCH) {
                 Slog.v(TAG, "set(" + operation + ") : type=" + type
@@ -2248,19 +2249,19 @@ public class AlarmManagerService extends SystemService {
                 }
             }
             setImplLocked(type, triggerAtTime, triggerElapsed, windowLength, interval, operation,
-                    directReceiver, listenerTag, flags, workSource, alarmClock, callingUid,
-                    callingPackage, idleOptions, exactAllowReason);
+                    directReceiver, listenerTag, statsTag, flags, workSource, alarmClock,
+                    callingUid, callingPackage, idleOptions, exactAllowReason);
         }
     }
 
     @GuardedBy("mLock")
     private void setImplLocked(int type, long when, long whenElapsed, long windowLength,
             long interval, PendingIntent operation, IAlarmListener directReceiver,
-            String listenerTag, int flags, WorkSource workSource,
+            String listenerTag, String statsTag, int flags, WorkSource workSource,
             AlarmManager.AlarmClockInfo alarmClock, int callingUid, String callingPackage,
             Bundle idleOptions, int exactAllowReason) {
         final Alarm a = new Alarm(type, when, whenElapsed, windowLength, interval,
-                operation, directReceiver, listenerTag, workSource, flags, alarmClock,
+                operation, directReceiver, listenerTag, statsTag, workSource, flags, alarmClock,
                 callingUid, callingPackage, idleOptions, exactAllowReason);
         if (mActivityManagerInternal.isAppStartModeDisabled(callingUid, callingPackage)) {
             Slog.w(TAG, "Not setting alarm from " + callingUid + ":" + a
@@ -4235,8 +4236,8 @@ public class AlarmManagerService extends SystemService {
                         alarm.repeatInterval);
                 setImplLocked(alarm.type, alarm.origWhen + delta, nextElapsed,
                         nextMaxElapsed - nextElapsed, alarm.repeatInterval, alarm.operation, null,
-                        null, alarm.flags, alarm.workSource, alarm.alarmClock, alarm.uid,
-                        alarm.packageName, null, EXACT_ALLOW_REASON_NOT_APPLICABLE);
+                        null, alarm.statsTag, alarm.flags, alarm.workSource, alarm.alarmClock,
+                        alarm.uid, alarm.packageName, null, EXACT_ALLOW_REASON_NOT_APPLICABLE);
             }
 
             if (alarm.wakeup) {

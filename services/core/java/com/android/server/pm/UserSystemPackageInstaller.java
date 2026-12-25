@@ -20,11 +20,14 @@ import android.annotation.IntDef;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.annotation.UserIdInt;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.PackageManagerInternal;
 import android.content.res.Resources;
 import android.os.SystemProperties;
 import android.os.UserHandle;
+import android.os.UserManager;
 import android.util.ArrayMap;
 import android.util.ArraySet;
 import android.util.DebugUtils;
@@ -33,6 +36,8 @@ import android.util.Slog;
 import android.util.SparseArrayMap;
 
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.internal.pm.pkg.component.ParsedActivity;
+import com.android.internal.pm.pkg.component.ParsedIntentInfo;
 import com.android.server.LocalServices;
 import com.android.server.SystemConfig;
 import com.android.server.pm.pkg.AndroidPackage;
@@ -96,6 +101,7 @@ import java.util.Set;
  */
 class UserSystemPackageInstaller {
     private static final String TAG = UserSystemPackageInstaller.class.getSimpleName();
+    private static final String SETTINGS_PACKAGE_NAME = "com.android.settings";
 
     private static final boolean DEBUG = false;
 
@@ -152,6 +158,8 @@ class UserSystemPackageInstaller {
      * any user, are purposefully still present in this list.
      */
     private final ArrayMap<String, Long> mAllowlistedPackagesForUserTypes;
+
+    private final ArraySet<String> mExplicitlyAllowlistedForClone = new ArraySet<>();
 
     private final UserManagerService mUm;
 
@@ -520,6 +528,7 @@ class UserSystemPackageInstaller {
         if (!isEnforceMode(mode)) {
             return null;
         }
+        final boolean isCloneProfile = UserManager.USER_TYPE_PROFILE_CLONE.equals(userType);
         final boolean implicitlyAllowlist = isImplicitAllowlistMode(mode)
                 || (isImplicitAllowlistSystemMode(mode) && mUm.isUserTypeSubtypeOfSystem(userType));
         final Set<String> allowlistedPackages = getAllowlistedPackagesForUserType(userType);
@@ -532,12 +541,60 @@ class UserSystemPackageInstaller {
                 return;
             }
             if (shouldInstallPackage(pkg, mAllowlistedPackagesForUserTypes,
-                    allowlistedPackages, implicitlyAllowlist)) {
+                    allowlistedPackages, implicitlyAllowlist)
+                    && (!isCloneProfile
+                    || shouldInstallSystemPackageInCloneProfile(pkg, pmInt))) {
                 // Although the allowlist uses manifest names, this function returns packageNames.
                 installPackages.add(pkg.getPackageName());
             }
         });
         return installPackages;
+    }
+
+    private boolean shouldInstallSystemPackageInCloneProfile(AndroidPackage sysPkg,
+            PackageManagerInternal pmInt) {
+        if (sysPkg.isApex()) {
+            return true;
+        }
+        final String overlayTarget = shouldUseOverlayTargetName(sysPkg)
+                ? sysPkg.getOverlayTarget() : null;
+        final AndroidPackage targetPkg = overlayTarget != null
+                ? pmInt.getPackage(overlayTarget) : sysPkg;
+        if (targetPkg == null) {
+            return true;
+        }
+        final String manifestPkgName = targetPkg.getManifestPackageName();
+        if ("android".equals(manifestPkgName)
+                || SETTINGS_PACKAGE_NAME.equals(manifestPkgName)
+                || (!mExplicitlyAllowlistedForClone.isEmpty()
+                && mExplicitlyAllowlistedForClone.contains(manifestPkgName))) {
+            return true;
+        }
+        return !hasEnabledLauncherActivity(targetPkg);
+    }
+
+    @VisibleForTesting
+    static boolean hasEnabledLauncherActivity(AndroidPackage pkg) {
+        if (!pkg.isEnabled()) {
+            return false;
+        }
+        final List<ParsedActivity> activities = pkg.getActivities();
+        for (int i = 0, size = activities.size(); i < size; i++) {
+            final ParsedActivity activity = activities.get(i);
+            if (!activity.isEnabled() || !activity.isExported()) {
+                continue;
+            }
+            final List<ParsedIntentInfo> intents = activity.getIntents();
+            for (int j = 0, intentsSize = intents.size(); j < intentsSize; j++) {
+                final IntentFilter filter = intents.get(j).getIntentFilter();
+                if (filter != null
+                        && filter.hasAction(Intent.ACTION_MAIN)
+                        && filter.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -618,6 +675,8 @@ class UserSystemPackageInstaller {
     ArrayMap<String, Long> determineAllowlistedPackagesForUserTypes(SystemConfig sysConfig) {
         // We first get the list of user types that correspond to FULL, SYSTEM, and PROFILE.
         final Map<String, Long> baseTypeBitSets = getBaseTypeBitSets();
+        final long cloneUserTypeMask = getUserTypeMask(UserManager.USER_TYPE_PROFILE_CLONE);
+        mExplicitlyAllowlistedForClone.clear();
 
         final ArrayMap<String, Set<String>> allowlist =
                 sysConfig.getAndClearPackageToUserTypeAllowlist();
@@ -626,9 +685,14 @@ class UserSystemPackageInstaller {
         // First, do the allowlisted user types.
         for (int i = 0; i < allowlist.size(); i++) {
             final String pkgName = allowlist.keyAt(i).intern();
-            final long typesBitSet = getTypesBitSet(allowlist.valueAt(i), baseTypeBitSets);
+            final Set<String> allowlistedTypes = allowlist.valueAt(i);
+            final long typesBitSet = getTypesBitSet(allowlistedTypes, baseTypeBitSets);
             if (typesBitSet != 0) {
                 result.put(pkgName, typesBitSet);
+            }
+            if (cloneUserTypeMask != 0
+                    && allowlistedTypes.contains(UserManager.USER_TYPE_PROFILE_CLONE)) {
+                mExplicitlyAllowlistedForClone.add(pkgName);
             }
         }
         // Then, un-allowlist any denylisted user types.
@@ -643,6 +707,9 @@ class UserSystemPackageInstaller {
             } else if (nonTypesBitSet != 0) {
                 // Package was never allowlisted but is validly denylisted.
                 result.put(pkgName, 0L);
+            }
+            if ((nonTypesBitSet & cloneUserTypeMask) != 0) {
+                mExplicitlyAllowlistedForClone.remove(pkgName);
             }
         }
         // Regardless of the allowlists/denylists, ensure mandatory packages.

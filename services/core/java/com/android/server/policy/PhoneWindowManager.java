@@ -5497,9 +5497,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                                 ? KeyGestureEvent.KEY_GESTURE_TYPE_VOLUME_UP
                                 : KeyGestureEvent.KEY_GESTURE_TYPE_VOLUME_MUTE;
                 notifyKeyGestureCompletedOnActionDown(event, gestureType);
-                if (down) {
+                if (down || keyCode != KeyEvent.KEYCODE_VOLUME_MUTE) {
                     sendSystemKeyToStatusBarAsync(event);
-
+                }
+                if (down) {
                     NotificationManager nm = getNotificationService();
                     if (nm != null && !mHandleVolumeKeysInWM) {
                         nm.silenceNotificationSound();

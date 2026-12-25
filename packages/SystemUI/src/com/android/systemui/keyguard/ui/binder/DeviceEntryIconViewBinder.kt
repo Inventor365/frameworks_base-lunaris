@@ -53,24 +53,14 @@ import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
-import android.provider.Settings
-import android.os.UserHandle
-import com.android.internal.util.lunaris.Utils
 
 object DeviceEntryIconViewBinder {
     private const val TAG = "DeviceEntryIconViewBinder"
-
-    private final val UDFPS_ICON: String =
-            "system:" + Settings.System.UDFPS_ICON
 
     /**
      * Updates UI for:
@@ -95,33 +85,12 @@ object DeviceEntryIconViewBinder {
     ): DisposableHandle {
         val disposables = DisposableHandles()
 
-        val packageInstalled = Utils.isPackageInstalled(
-            view.context, "com.lunaris.udfps.icons"
-        )
-
         val tunerScope =
             CoroutineScope(
                 applicationScope.coroutineContext +
                     SupervisorJob(applicationScope.coroutineContext[Job])
             )
         disposables += DisposableHandle { tunerScope.cancel() }
-
-        val shouldUseCustomUdfpsIcon: StateFlow<Boolean> = callbackFlow {
-            val callback = object : TunerService.Tunable {
-                override fun onTuningChanged(key: String, newValue: String?) {
-                    if (key == UDFPS_ICON) {
-                        trySend(TunerService.parseIntegerSwitch(newValue, false)).isSuccess
-                    }
-                }
-            }
-            Dependency.get(TunerService::class.java).addTunable(callback, UDFPS_ICON)
-
-            awaitClose { Dependency.get(TunerService::class.java).removeTunable(callback) }
-        }.stateIn(
-            scope = tunerScope,
-            started = SharingStarted.Eagerly,
-            initialValue = false
-        )
 
         val hideLockIcon =
             LockscreenLockIconSettings.observe(Dependency.get(TunerService::class.java))

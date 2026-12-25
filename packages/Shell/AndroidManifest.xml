@@ -1056,6 +1056,9 @@
     <uses-permission android:name="android.permission.MANAGE_MEDIA_PROJECTION" />
 
 
+    <!-- Permission required for CTS test - CtsMotionCuesTestCases -->
+    <uses-permission android:name="android.permission.DRAW_MOTION_CUES" />
+
     <application
         android:label="@string/app_label"
         android:theme="@android:style/Theme.DeviceDefault.DayNight"

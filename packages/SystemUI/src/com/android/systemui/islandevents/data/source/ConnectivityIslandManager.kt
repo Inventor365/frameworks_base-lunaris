@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.ImageDecoder
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Background
@@ -107,6 +108,7 @@ constructor(
                             address = device.getAddress(),
                             deviceIcon = iconPair?.first,
                             deviceTypeLabel = iconPair?.second ?: "",
+                            connectedAtElapsedMs = SystemClock.elapsedRealtime(),
                         )
                     _bluetoothEvent.value = event
                     watchDeviceImage(device.device)
@@ -214,8 +216,10 @@ constructor(
             return
         imageJob?.cancel()
         imageUri = uri
-        _bluetoothEvent.value = _bluetoothEvent.value?.copy(deviceImage = null)
-        if (uri == null) return
+        if (uri == null) {
+            _bluetoothEvent.value = _bluetoothEvent.value?.copy(deviceImage = null)
+            return
+        }
         imageJob =
             applicationScope.launch(Dispatchers.Main.immediate) {
                 val artwork =

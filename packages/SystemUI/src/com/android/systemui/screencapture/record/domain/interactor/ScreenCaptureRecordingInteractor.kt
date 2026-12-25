@@ -52,6 +52,9 @@ constructor(
             },
         )
 
+    val pauseState =
+        repository.pauseState.stateIn(scope, SharingStarted.Eagerly, controller.pauseState)
+
     private var savedOptions: ScreenCaptureRecordParametersModel? = null
     val activeOptions: ScreenCaptureRecordParametersModel?
         get() = savedOptions.takeIf { isBusy }
@@ -79,8 +82,13 @@ constructor(
                 }
             },
             { recorder.stopRecording(controller.stopReason) },
+            { paused -> recorder.setPaused(paused) },
         )
         return true
+    }
+
+    fun setPaused(paused: Boolean) {
+        controller.setPaused(paused)
     }
 
     fun stop() {

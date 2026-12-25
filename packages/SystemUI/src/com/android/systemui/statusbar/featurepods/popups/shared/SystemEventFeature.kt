@@ -15,7 +15,8 @@ enum class SystemEventFeature(val settingKey: String, val notificationType: Stri
     RINGER(DynamicIslandFeatureSettings.RINGER),
     TIMER(DynamicIslandFeatureSettings.TIMER, "timer"),
     AUDIO_RECORDING(DynamicIslandFeatureSettings.AUDIO_RECORDING, "audio_recording"),
-    NOW_PLAYING(DynamicIslandFeatureSettings.NOW_PLAYING, "now_playing");
+    NOW_PLAYING(DynamicIslandFeatureSettings.NOW_PLAYING, "now_playing"),
+    RECENT_APPS(DynamicIslandFeatureSettings.RECENT_APPS);
 
     companion object {
         fun forEvent(event: IslandEvent): SystemEventFeature? = when (event) {
@@ -27,10 +28,12 @@ enum class SystemEventFeature(val settingKey: String, val notificationType: Stri
             is IslandEvent.PromotedOngoing -> ONGOING_ACTIVITIES
             is IslandEvent.Hotspot -> HOTSPOT
             is IslandEvent.Vpn -> VPN
-            is IslandEvent.RingerMode -> RINGER
+            is IslandEvent.RingerMode,
+            is IslandEvent.DoNotDisturb -> RINGER
             is IslandEvent.Timer -> TIMER
             is IslandEvent.AudioRecording -> AUDIO_RECORDING
             is IslandEvent.NowPlaying -> NOW_PLAYING
+            is IslandEvent.AppSwitch -> RECENT_APPS
             else -> null
         }
     }

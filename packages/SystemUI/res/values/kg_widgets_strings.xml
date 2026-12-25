@@ -13,4 +13,5 @@
 
     <string name="lockscreen_notification_stack_expand">Expand notifications</string>
     <string name="lockscreen_notification_stack_collapse">Collapse notifications</string>
+    <string name="lockscreen_notification_stack_show_less">Show less</string>
 </resources>

@@ -38,6 +38,11 @@ void setDriverPathAndSphalLibraries_native(JNIEnv* env, jobject clazz, jstring p
                                                                        sphalLibrariesChars.c_str());
 }
 
+void setGameDriverPath_native(JNIEnv* env, jobject clazz, jstring path) {
+    ScopedUtfChars pathChars(env, path);
+    android::GraphicsEnv::getInstance().setGameDriverPath(pathChars.c_str());
+}
+
 void setGpuStats_native(JNIEnv* env, jobject clazz, jstring driverPackageName,
                         jstring driverVersionName, jlong driverVersionCode,
                         jlong driverBuildTime, jstring appPackageName, jint vulkanVersion) {
@@ -125,6 +130,8 @@ const JNINativeMethod g_methods[] = {
         {"isDebuggable", "()Z", reinterpret_cast<void*>(isDebuggable_native)},
         {"setDriverPathAndSphalLibraries", "(Ljava/lang/String;Ljava/lang/String;)V",
          reinterpret_cast<void*>(setDriverPathAndSphalLibraries_native)},
+        {"setGameDriverPath", "(Ljava/lang/String;)V",
+         reinterpret_cast<void*>(setGameDriverPath_native)},
         {"setGpuStats", "(Ljava/lang/String;Ljava/lang/String;JJLjava/lang/String;I)V",
          reinterpret_cast<void*>(setGpuStats_native)},
         {"setInjectLayersPrSetDumpable", "()Z",

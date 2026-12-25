@@ -80,7 +80,7 @@ import com.android.systemui.statusbar.featurepods.popups.ui.compose.pressScale
 import com.android.systemui.statusbar.featurepods.popups.ui.compose.rememberAlbumArtAccent
 import kotlinx.coroutines.delay
 
-private val PopupShape = RoundedCornerShape(34.dp)
+private val PopupShape = RoundedCornerShape(42.dp)
 private val ArtworkShape = RoundedCornerShape(16.dp)
 
 /** Expanded media controls for the centered dynamic island. */

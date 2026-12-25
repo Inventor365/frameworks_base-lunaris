@@ -35,4 +35,6 @@ oneway interface IScreenRecordingServiceCallback {
     void onRecordingInterrupted(int userId, int reason);
 
     void onRecordingSaved(in Uri recordingUri, in Icon thumbnail);
+
+    void onPausedChanged(boolean paused);
 }

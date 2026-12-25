@@ -950,6 +950,16 @@ public class WallpaperDepthUtils {
                 return;
             }
             Rect bounds = getBounds();
+            if (mLightRevealScrim.isLiquidGlassWallpaperShowing()) {
+                int alpha = Math.round(mLightRevealScrim.getLiquidGlassHandoff() * 255f);
+                if (alpha > 0) {
+                    int glassLayer = canvas.saveLayerAlpha(
+                            bounds.left, bounds.top, bounds.right, bounds.bottom, alpha);
+                    super.draw(canvas);
+                    canvas.restoreToCount(glassLayer);
+                }
+                return;
+            }
             int subjectLayer = canvas.saveLayer(
                     bounds.left, bounds.top, bounds.right, bounds.bottom, null);
             super.draw(canvas);

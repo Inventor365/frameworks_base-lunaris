@@ -2882,6 +2882,15 @@ static std::vector<uid_t> convertJIntArrayToUidVector(JNIEnv *env, jintArray jAr
     return nativeVector;
 }
 
+static jint android_media_AudioSystem_setSpeakerPinnedUids(JNIEnv *env, jobject thiz,
+                                                           jintArray uids) {
+    std::vector<uid_t> nativeUidsVector = convertJIntArrayToUidVector(env, uids);
+
+    status_t status = AudioSystem::setSpeakerPinnedUids(nativeUidsVector);
+
+    return nativeToJavaStatus(status);
+}
+
 static jint android_media_AudioSystem_setAssistantServicesUids(JNIEnv *env, jobject thiz,
                                                                jintArray uids) {
     std::vector<uid_t> nativeUidsVector = convertJIntArrayToUidVector(env, uids);
@@ -3703,6 +3712,7 @@ static const JNINativeMethod gMethods[] = {
                                android_media_AudioSystem_getReportedSurroundFormats),
         MAKE_AUDIO_SYSTEM_METHOD(setSurroundFormatEnabled),
         MAKE_AUDIO_SYSTEM_METHOD(setAssistantServicesUids),
+        MAKE_AUDIO_SYSTEM_METHOD(setSpeakerPinnedUids),
         MAKE_AUDIO_SYSTEM_METHOD(setActiveAssistantServicesUids),
         MAKE_AUDIO_SYSTEM_METHOD(setA11yServicesUids),
         MAKE_AUDIO_SYSTEM_METHOD(isHapticPlaybackSupported),

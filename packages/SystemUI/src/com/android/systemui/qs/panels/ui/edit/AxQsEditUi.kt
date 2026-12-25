@@ -75,8 +75,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -97,6 +99,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -131,16 +134,21 @@ import com.android.systemui.qs.panels.ui.compose.LocalTileScale
 import com.android.systemui.qs.panels.ui.compose.LunarisQsPhotoCard
 import com.android.systemui.qs.panels.ui.compose.LunarisQsWidgetCard
 import com.android.systemui.qs.panels.ui.compose.LunarisQsSliderOrientationButton
+import com.android.systemui.qs.panels.ui.compose.AxQsSpanCrossfade
+import com.android.systemui.qs.panels.ui.compose.anchoredFor
 import com.android.systemui.qs.panels.ui.compose.axQsControlShape
 import com.android.systemui.qs.panels.ui.compose.axQsGridCellWidth
 import com.android.systemui.qs.panels.ui.compose.axQsGridRowCount
+import com.android.systemui.qs.panels.ui.compose.axQsLiveResize
 import com.android.systemui.qs.panels.ui.compose.axQsResizeHandle
+import com.android.systemui.qs.panels.ui.compose.axQsResizePlaceholder
 import com.android.systemui.qs.panels.ui.compose.axQsSharedGridRows
 import com.android.systemui.qs.panels.ui.compose.axQsSliderTrackHeight
 import com.android.systemui.qs.panels.ui.compose.axQsTileShape
 import com.android.systemui.qs.panels.ui.compose.canFitAxQsGridItems
 import com.android.systemui.qs.panels.ui.compose.canFitAxQsSharedGrid
 import com.android.systemui.qs.panels.ui.compose.fitAxQsGridItems
+import com.android.systemui.qs.panels.ui.compose.rememberAxQsTileResizeState
 import com.android.systemui.qs.panels.ui.compose.selection.TileState
 import com.android.systemui.qs.panels.ui.compose.useAxQsCircleCells
 import com.android.systemui.qs.panels.ui.viewmodel.AxQsViewModel
@@ -589,6 +597,8 @@ private fun AxEditableGrid(
     var pendingControlOrder by remember(layout) { mutableStateOf<List<String>?>(null) }
     var pendingTileOrder by remember(layout) { mutableStateOf<List<String>?>(null) }
     var pendingSpans by remember(layout) { mutableStateOf<Map<String, AxQsSpan>>(emptyMap()) }
+    var pendingPositions by
+        remember(layout) { mutableStateOf<Map<String, AxQsGridPosition>>(emptyMap()) }
     var pickerSliderSpans by
         remember(layout) { mutableStateOf<Map<AxQsControl, AxQsSpan>>(emptyMap()) }
     val listState = remember(layout) { AxQsEditListState(sourceItems) }
@@ -606,7 +616,9 @@ private fun AxEditableGrid(
             listState.items
                 .filter { it.section == AxQsGridSection.CONTROLS }
                 .associate { it.id to it.span }
+        val controlPositions = positions.filterKeys(controlIds::contains)
         pendingSpans = controlSpans
+        pendingPositions = controlPositions
         pendingControlOrder = controlOrder
         pendingTileOrder = tileOrder
         val stacks =
@@ -628,7 +640,7 @@ private fun AxEditableGrid(
             controlOrder,
             tileOrder,
             controlSpans,
-            positions.filterKeys(controlIds::contains),
+            controlPositions,
             stacks,
             folders,
         )
@@ -637,12 +649,15 @@ private fun AxEditableGrid(
     LaunchedEffect(
         sourceItems,
         listState.draggedId,
+        listState.resizeInProgress,
         pendingControlOrder,
         pendingTileOrder,
         savedControlOrder,
         savedTileOrder,
         pendingSpans,
         savedSpans,
+        pendingPositions,
+        savedControlPositions,
         pendingStacks,
         savedStacks,
         pendingFolders,
@@ -653,6 +668,9 @@ private fun AxEditableGrid(
         if (pendingSpans.any { (id, span) -> savedSpans[id] != span }) {
             return@LaunchedEffect
         }
+        if (pendingPositions.any { (id, position) -> savedControlPositions[id] != position }) {
+            return@LaunchedEffect
+        }
         if (pendingControlOrder != null && savedControlOrder != pendingControlOrder) {
             return@LaunchedEffect
         }
@@ -660,11 +678,16 @@ private fun AxEditableGrid(
             return@LaunchedEffect
         }
         pendingSpans = emptyMap()
+        pendingPositions = emptyMap()
         pendingControlOrder = null
         pendingTileOrder = null
         pendingStacks = null
         pendingFolders = null
-        if (!listState.dragInProgress && listState.items != sourceItems) {
+        if (
+            !listState.dragInProgress &&
+                !listState.resizeInProgress &&
+                listState.items != sourceItems
+        ) {
             listState.updateItems(sourceItems)
             selectedId = selectedId?.takeIf { id -> sourceItems.any { it.id == id } }
         }
@@ -866,7 +889,7 @@ private fun AxEditableGrid(
                     maxRows = controlCapacityRows,
                     rowHeight = rowHeight,
                     spacing = spacing,
-                    animateItemBounds = animateItemBounds && listState.dragInProgress,
+                    animateItemBounds = animateItemBounds,
                     selectedId = selectedId,
                     onSelected = { selectedId = it },
                     onSave = saveOrders,
@@ -905,7 +928,7 @@ private fun AxEditableGrid(
                     maxRows = null,
                     rowHeight = rowHeight,
                     spacing = spacing,
-                    animateItemBounds = animateItemBounds && listState.dragInProgress,
+                    animateItemBounds = animateItemBounds,
                     selectedId = selectedId,
                     onSelected = { selectedId = it },
                     onSave = saveOrders,
@@ -1081,6 +1104,8 @@ private fun AxEditableGridSection(
     val editStackLabel = stringResource(R.string.lunaris_qs_stack_edit)
     val editFolderLabel = stringResource(R.string.lunaris_qs_folder_edit)
     val editPhotoLabel = stringResource(R.string.lunaris_qs_photo_edit)
+    val resizeState = rememberAxQsTileResizeState()
+    var heldRows by remember { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val gridPadding = if (section == AxQsGridSection.CONTROLS) EditGridPadding else 0.dp
         val availableWidth = (maxWidth - gridPadding * 2).coerceAtLeast(0.dp)
@@ -1093,7 +1118,7 @@ private fun AxEditableGridSection(
                 allowCircles = true,
             )
         val measuredRowHeight = if (circleCells) cellWidth else rowHeight
-        val contentRows = axQsGridRowCount(items, columns, maxRows)
+        val contentRows = axQsGridRowCount(items, columns, maxRows, resizeState.itemId)
         val extraDropRow =
             if (
                 section == AxQsGridSection.CONTROLS &&
@@ -1104,7 +1129,7 @@ private fun AxEditableGridSection(
             } else {
                 0
             }
-        val visibleRows = (contentRows + extraDropRow).coerceAtLeast(1)
+        val visibleRows = maxOf(contentRows + extraDropRow, heldRows, 1)
         val gridBorder =
             if (section == AxQsGridSection.CONTROLS) {
                 Modifier.border(
@@ -1203,7 +1228,6 @@ private fun AxEditableGridSection(
                     )
                     .padding(gridPadding)
         ) {
-            var resizingItemId by remember { mutableStateOf<String?>(null) }
             AxQsGrid(
                 items = items,
                 columns = columns,
@@ -1212,9 +1236,12 @@ private fun AxEditableGridSection(
                 maxRows = maxRows,
                 minimumRows = visibleRows,
                 squareCells = circleCells,
-                animateItemBounds = animateItemBounds,
+                animateItemBounds =
+                    animateItemBounds &&
+                        (listState.dragInProgress || resizeState.itemId != null),
                 useLookaheadScope = true,
-                staticItemId = listState.draggedId ?: resizingItemId,
+                staticItemId = listState.draggedId ?: resizeState.itemId,
+                anchoredItemId = resizeState.itemId,
                 onItemBounds = { id, bounds -> listState.updateItemBounds(id, section, bounds) },
                 onCells =
                     if (section == AxQsGridSection.CONTROLS) {
@@ -1225,7 +1252,11 @@ private fun AxEditableGridSection(
                 modifier =
                     Modifier.fillMaxWidth().onGloballyPositioned {
                         listState.updateGridOrigin(section, it.positionInRoot())
-                    },
+                    }
+                    .axQsResizePlaceholder(
+                        resizeState,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                    ),
             ) { item ->
                 val isSelected = selectedId == item.id
                 val isStackTarget = listState.hoveredStackTargetId == item.id
@@ -1274,6 +1305,7 @@ private fun AxEditableGridSection(
                                 },
                             columns,
                             maxRows,
+                            item.id,
                         )
                 }
                 val resizeItem: (AxQsSpan) -> Unit = { span ->
@@ -1302,11 +1334,22 @@ private fun AxEditableGridSection(
                 }
                 val finishResize: (AxQsSpan) -> Unit = { span ->
                     if (canResize(span)) {
+                        listState.commitPositions(
+                            anchorId = item.id,
+                            section = section,
+                            ids =
+                                listState.items
+                                    .filter { it.section == section }
+                                    .mapTo(mutableSetOf()) { it.id },
+                            columns = columns,
+                            maxRows = maxRows,
+                        )
                         onSaveSpan(item.id, span)
                         onSave()
                     }
                 }
                 val resizable = section == AxQsGridSection.CONTROLS && item.minSpan != item.maxSpan
+                val showActions = isSelected && !listState.resizeInProgress
                 val tileState =
                     if ((isSelected && resizable) || isStackTarget) TileState.Selected
                     else TileState.Removable
@@ -1406,6 +1449,27 @@ private fun AxEditableGridSection(
                     if (verticalSlider) sliderSelectionPadding else 0.dp
                 val selectionVerticalPadding =
                     if (verticalSlider) 0.dp else sliderSelectionPadding
+                val isResizing = resizeState.itemId == item.id
+                if (isResizing) {
+                    SideEffect { resizeState.shape = selectionShape }
+                }
+                val density = LocalDensity.current
+                val slotFor: (AxQsSpan) -> Rect = { span ->
+                    with(density) {
+                        val position =
+                            listState.item(item.id)?.position?.anchoredFor(span, columns, maxRows)
+                        val columnStep = (cellWidth + spacing).toPx()
+                        val rowStep = (measuredRowHeight + spacing).toPx()
+                        val left = (position?.column ?: 0) * columnStep
+                        val top = (position?.row ?: 0) * rowStep
+                        Rect(
+                            left = left,
+                            top = top,
+                            right = left + span.columns * columnStep - spacing.toPx(),
+                            bottom = top + span.rows * rowStep - spacing.toPx(),
+                        )
+                    }
+                }
                 val resizeHandle =
                     if (resizable) {
                         Modifier.axQsResizeHandle(
@@ -1452,15 +1516,31 @@ private fun AxEditableGridSection(
                             },
                             canResize = canResize,
                             onResizeStarted = {
-                                resizingItemId = item.id
+                                onSelected(item.id)
+                                heldRows = visibleRows
                                 listState.beginResize()
+                                resizeState.shape = selectionShape
+                                resizeState.begin(
+                                    item.id,
+                                    slotFor(listState.item(item.id)?.span ?: item.span),
+                                )
                             },
                             onResizeStopped = {
-                                resizingItemId = null
+                                heldRows = 0
                                 listState.endResize()
+                                resizeState.settle()
                             },
-                            onResize = resizeItem,
+                            onResize = { span ->
+                                resizeItem(span)
+                                if (listState.item(item.id)?.span == span) {
+                                    resizeState.moveSlot(slotFor(span))
+                                    hapticFeedback.performHapticFeedback(
+                                        HapticFeedbackType.SegmentTick
+                                    )
+                                }
+                            },
                             onResizeFinished = finishResize,
+                            onSizeChanged = resizeState::resizeTo,
                         )
                     } else {
                         Modifier
@@ -1474,6 +1554,7 @@ private fun AxEditableGridSection(
                 Box(
                     modifier =
                         Modifier.fillMaxSize()
+                            .axQsLiveResize(item.id, resizeState)
                             .pointerInput(item.id) {
                                 awaitEachGesture {
                                     awaitFirstDown(
@@ -1517,10 +1598,18 @@ private fun AxEditableGridSection(
                             selectionHorizontalPadding = selectionHorizontalPadding,
                             selectionVerticalPadding = selectionVerticalPadding,
                             resizable = resizable,
+                            badgeVisible = !listState.resizeInProgress,
+                            handleVisible =
+                                resizable &&
+                                    !listState.dragInProgress &&
+                                    (!listState.resizeInProgress || isResizing),
+                            lifted = isResizing && resizeState.resizing,
                             modifier = Modifier.fillMaxSize(),
                             onRemoveClick = removeItem,
                             onResizeClick = {
-                                if (resizable) {
+                                if (!isSelected) {
+                                    onSelected(item.id)
+                                } else if (resizable) {
                                     listState.item(item.id)?.let { current ->
                                         val nextSpan =
                                             if (contentControl == AxQsControl.MEDIA) {
@@ -1677,16 +1766,30 @@ private fun AxEditableGridSection(
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     is AxEditGridValue.Control ->
-                                        controlPreview(
-                                            value.control,
-                                            item.span,
-                                            columns,
-                                            controlStyle,
-                                        )
+                                        if (value.control == AxQsControl.MEDIA) {
+                                            AxQsSpanCrossfade(
+                                                item.span,
+                                                Modifier.fillMaxSize(),
+                                            ) { span ->
+                                                controlPreview(
+                                                    value.control,
+                                                    span,
+                                                    columns,
+                                                    controlStyle,
+                                                )
+                                            }
+                                        } else {
+                                            controlPreview(
+                                                value.control,
+                                                item.span,
+                                                columns,
+                                                controlStyle,
+                                            )
+                                        }
                                 }
                             }
                         }
-                        if (isSelected && value is AxEditGridValue.Folder) {
+                        if (showActions && value is AxEditGridValue.Folder) {
                             LunarisFolderEditButton(
                                 onClick = { onEditFolder(item.id) },
                                 modifier =
@@ -1695,7 +1798,7 @@ private fun AxEditableGridSection(
                                         .zIndex(3f),
                             )
                         }
-                        if (isSelected && isContent) {
+                        if (showActions && isContent) {
                             LunarisQsContentEditButton(
                                 onClick = editContent,
                                 contentDescription = editContentLabel,
@@ -1706,7 +1809,7 @@ private fun AxEditableGridSection(
                             )
                         }
                         if (
-                            isSelected &&
+                            showActions &&
                                 rotatedSpan != null &&
                                 item.span != AxQsSpan.TileDefault &&
                                 (!isContent || item.span.columns != item.span.rows)

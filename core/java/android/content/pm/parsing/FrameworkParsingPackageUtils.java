@@ -36,6 +36,7 @@ import android.util.Slog;
 import android.util.apk.ApkSignatureVerifier;
 
 import com.android.internal.util.ArrayUtils;
+import com.android.internal.util.lunaris.InstallBypassUtils;
 import com.android.internal.util.lunaris.PackageManagerControls;
 import com.android.modules.utils.build.UnboundedSdkLevel;
 
@@ -307,6 +308,10 @@ public class FrameworkParsingPackageUtils {
     public static ParseResult<Integer> computeMinSdkVersion(@IntRange(from = 1) int minVers,
             @Nullable String minCode, @IntRange(from = 1) int platformSdkVersion,
             @NonNull String[] platformSdkCodenames, @NonNull ParseInput input) {
+        if (InstallBypassUtils.isBypassMinSdkEnabled()
+                && minCode == null && minVers > platformSdkVersion) {
+            minVers = platformSdkVersion;
+        }
         // If it's a release SDK, make sure we meet the minimum SDK requirement.
         if (minCode == null) {
             if (minVers <= platformSdkVersion) {

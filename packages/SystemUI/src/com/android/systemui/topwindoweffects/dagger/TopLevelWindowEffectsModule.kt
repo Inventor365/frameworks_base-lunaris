@@ -18,6 +18,7 @@ package com.android.systemui.topwindoweffects.dagger
 
 import com.android.systemui.CoreStartable
 import com.android.systemui.shared.Flags.enableLppAssistInvocationEffect
+import com.android.systemui.topwindoweffects.ButtonBezelEffect
 import com.android.systemui.topwindoweffects.TopLevelWindowEffects
 import dagger.Module
 import dagger.Provides
@@ -26,6 +27,11 @@ import dagger.multibindings.IntoMap
 
 @Module(includes = [SqueezeEffectRepositoryModule::class])
 object TopLevelWindowEffectsModule {
+
+    @Provides
+    @IntoMap
+    @ClassKey(ButtonBezelEffect::class)
+    fun provideButtonBezelEffect(impl: ButtonBezelEffect): CoreStartable = impl
 
     @Provides
     @IntoMap

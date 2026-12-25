@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import com.android.compose.animation.Expandable
 import com.android.compose.animation.rememberExpandableController
 import com.android.systemui.common.ui.compose.Icon as DeviceIcon
+import com.android.systemui.media.controls.shared.MediaSeekBarStyle
 import com.android.systemui.media.remedia.domain.model.MediaSessionModel
 import com.android.systemui.media.remedia.shared.model.MediaCardActionButtonLayout
 import com.android.systemui.media.remedia.shared.model.MediaSessionState
@@ -68,7 +69,10 @@ import com.android.systemui.qs.panels.ui.viewmodel.AxMediaViewModel
 import com.android.systemui.res.R
 
 @Composable
-internal fun notificationMediaHeight(style: LunarisQsNotificationMediaStyle): Dp =
+internal fun notificationMediaHeight(
+    style: LunarisQsNotificationMediaStyle,
+    seekBarStyle: MediaSeekBarStyle = MediaSeekBarStyle.DEFAULT,
+): Dp =
     with(LocalDensity.current) {
         when (style) {
             LunarisQsNotificationMediaStyle.NONE -> 0.dp
@@ -87,6 +91,13 @@ internal fun notificationMediaHeight(style: LunarisQsNotificationMediaStyle): Dp
                     56.dp +
                     (18.sp.toDp() - 18.dp).coerceAtLeast(0.dp) +
                     (16.sp.toDp() - 16.dp).coerceAtLeast(0.dp) * 3
+            LunarisQsNotificationMediaStyle.COS -> {
+                val seekBarHeight = mediaSeekBarHeight(seekBarStyle, dense = true)
+                val timestampHeight = 12.sp.toDp()
+                nonQsGridMediaHeight +
+                    (24.sp.toDp() + 20.sp.toDp() - 44.dp).coerceAtLeast(0.dp) +
+                    (maxOf(seekBarHeight, timestampHeight) - 20.dp).coerceAtLeast(0.dp)
+            }
         }
     }
 

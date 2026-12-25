@@ -23,6 +23,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.PixelFormat
@@ -40,6 +41,7 @@ import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import android.view.Gravity
@@ -53,11 +55,31 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Toast
 import com.android.systemui.res.R
+import com.android.systemui.statusbar.featurepods.popups.shared.DynamicIslandFeatureSettings.SCREEN_RECORDING
+import com.android.systemui.statusbar.featurepods.popups.shared.DynamicIslandFeatureSettings.observeDynamicIslandEnabled
+import com.android.systemui.statusbar.featurepods.popups.shared.DynamicIslandFeatureSettings.observeDynamicIslandFeatureEnabled
+import com.android.systemui.statusbar.featurepods.popups.shared.DynamicIslandFeatureSettings.readDynamicIslandEnabled
+import com.android.systemui.statusbar.featurepods.popups.shared.DynamicIslandFeatureSettings.readDynamicIslandFeatureEnabled
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.android.asCoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
-class ScreenRecordCameraOverlay(private val context: Context, private val displayId: Int) {
+class ScreenRecordCameraFrame(val bitmap: Bitmap, val rotationDegrees: Float)
+
+class ScreenRecordCameraOverlay(
+    private val context: Context,
+    private val appContext: Context,
+    private val displayId: Int,
+    private val onShowingChanged: Runnable,
+) {
     private val handler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
     private var displayManager: DisplayManager? = null
@@ -75,6 +97,13 @@ class ScreenRecordCameraOverlay(private val context: Context, private val displa
     private var sensorOrientation = 0
     private var streamSize = Size(640, 480)
     private var layout: WindowManager.LayoutParams? = null
+    private var barJob: Job? = null
+    private val frameBuffers = arrayOfNulls<Bitmap>(2)
+    private var nextBuffer = 0
+    private var lastFrameMs = 0L
+
+    val isShowing: Boolean
+        get() = active
 
     private val screenOffReceiver =
         object : BroadcastReceiver() {
@@ -209,13 +238,17 @@ class ScreenRecordCameraOverlay(private val context: Context, private val displa
                                     return true
                                 }
 
-                                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {}
+                                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+                                    schedulePreviewFrame()
+                                }
                             }
                     }
                 preview = view
                 installDragListener(view, params)
+                params.setConcealed(isShownInLunarisBar())
                 manager.addView(view, params)
                 viewAdded = true
+                followLunarisBar()
                 displayManager?.registerDisplayListener(displayListener, handler)
                 displayListenerRegistered = true
                 context.registerReceiver(
@@ -232,6 +265,7 @@ class ScreenRecordCameraOverlay(private val context: Context, private val displa
                     privacyListener,
                 )
                 privacyListenerRegistered = true
+                onShowingChanged.run()
             } catch (e: Exception) {
                 fail(e)
             }
@@ -240,7 +274,10 @@ class ScreenRecordCameraOverlay(private val context: Context, private val displa
 
     fun hide() {
         onMain {
+            val wasActive = active
             active = false
+            barJob?.cancel()
+            barJob = null
             closeCamera()
             preview?.let { view ->
                 view.surfaceTextureListener = null
@@ -262,8 +299,76 @@ class ScreenRecordCameraOverlay(private val context: Context, private val displa
             privacyListenerRegistered = false
             windowManager = null
             layout = null
+            _previewFrames.value = null
+            if (wasActive) onShowingChanged.run()
         }
     }
+
+    private fun isShownInLunarisBar(): Boolean =
+        readDynamicIslandEnabled(appContext) &&
+            appContext.contentResolver.readDynamicIslandFeatureEnabled(SCREEN_RECORDING)
+
+    private fun followLunarisBar() {
+        barJob =
+            CoroutineScope(handler.asCoroutineDispatcher()).launch {
+                combine(
+                        observeDynamicIslandEnabled(appContext),
+                        observeDynamicIslandFeatureEnabled(appContext, SCREEN_RECORDING),
+                    ) { barEnabled, recordingEnabled ->
+                        barEnabled && recordingEnabled
+                    }
+                    .collect { concealed ->
+                        val params = layout ?: return@collect
+                        if (params.setConcealed(concealed)) {
+                            windowManager?.updateViewLayout(preview, params)
+                        }
+                    }
+            }
+    }
+
+    private fun WindowManager.LayoutParams.setConcealed(concealed: Boolean): Boolean {
+        val newAlpha = if (concealed) 0f else 1f
+        if (alpha == newAlpha) return false
+        alpha = newAlpha
+        val notTouchable = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        flags = if (concealed) flags or notTouchable else flags and notTouchable.inv()
+        return true
+    }
+
+    private fun schedulePreviewFrame() {
+        if (_previewFrames.subscriptionCount.value == 0) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastFrameMs < PREVIEW_FRAME_INTERVAL_MS) return
+        lastFrameMs = now
+        handler.post { publishPreviewFrame() }
+    }
+
+    private fun publishPreviewFrame() {
+        val view = preview ?: return
+        if (!active) return
+        val buffer =
+            frameBuffers[nextBuffer]
+                ?: createFrameBuffer().also { frameBuffers[nextBuffer] = it }
+        view.getBitmap(buffer)
+        nextBuffer = 1 - nextBuffer
+        _previewFrames.value = ScreenRecordCameraFrame(buffer, -displayRotationDegrees(view))
+    }
+
+    private fun createFrameBuffer(): Bitmap {
+        val size = naturalStreamSize()
+        val scale = PREVIEW_FRAME_SHORT_EDGE_PX / minOf(size.width, size.height).toFloat()
+        return Bitmap.createBitmap(
+            (size.width * scale).roundToInt(),
+            (size.height * scale).roundToInt(),
+            Bitmap.Config.ARGB_8888,
+        )
+    }
+
+    private fun naturalStreamSize(): Size =
+        if (sensorOrientation % 180 == 0) streamSize else Size(streamSize.height, streamSize.width)
+
+    private fun displayRotationDegrees(view: View): Float =
+        (view.display?.rotation ?: Surface.ROTATION_0) * 90f
 
     private fun openCamera(manager: CameraManager, id: String, texture: SurfaceTexture) {
         if (!active) return
@@ -364,12 +469,12 @@ class ScreenRecordCameraOverlay(private val context: Context, private val displa
     private fun updateTransform() {
         val view = preview ?: return
         if (view.width == 0 || view.height == 0) return
-        val rotation = (view.display?.rotation ?: Surface.ROTATION_0) * 90
-        val naturalWidth = if (sensorOrientation % 180 == 0) streamSize.width else streamSize.height
-        val naturalHeight =
-            if (sensorOrientation % 180 == 0) streamSize.height else streamSize.width
-        val rotatedWidth = if (rotation % 180 == 0) naturalWidth else naturalHeight
-        val rotatedHeight = if (rotation % 180 == 0) naturalHeight else naturalWidth
+        val rotation = displayRotationDegrees(view)
+        val naturalSize = naturalStreamSize()
+        val naturalWidth = naturalSize.width
+        val naturalHeight = naturalSize.height
+        val rotatedWidth = if (rotation % 180 == 0f) naturalWidth else naturalHeight
+        val rotatedHeight = if (rotation % 180 == 0f) naturalHeight else naturalWidth
         val scale = max(view.width.toFloat() / rotatedWidth, view.height.toFloat() / rotatedHeight)
         val centerX = view.width / 2f
         val centerY = view.height / 2f
@@ -381,7 +486,7 @@ class ScreenRecordCameraOverlay(private val context: Context, private val displa
                     centerX,
                     centerY,
                 )
-                postRotate(-rotation.toFloat(), centerX, centerY)
+                postRotate(-rotation, centerX, centerY)
                 postScale(scale, scale, centerX, centerY)
             }
         )
@@ -456,5 +561,14 @@ class ScreenRecordCameraOverlay(private val context: Context, private val displa
 
     private fun onMain(action: () -> Unit) {
         if (Looper.myLooper() == handler.looper) action() else handler.post { action() }
+    }
+
+    companion object {
+        private const val PREVIEW_FRAME_SHORT_EDGE_PX = 320
+        private const val PREVIEW_FRAME_INTERVAL_MS = 60L
+
+        private val _previewFrames = MutableStateFlow<ScreenRecordCameraFrame?>(null)
+
+        val previewFrames: StateFlow<ScreenRecordCameraFrame?> = _previewFrames.asStateFlow()
     }
 }

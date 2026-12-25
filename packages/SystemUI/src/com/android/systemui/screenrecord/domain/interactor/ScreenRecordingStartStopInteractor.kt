@@ -24,4 +24,6 @@ interface ScreenRecordingStartStopInteractor {
     fun startRecording(parameters: ScreenRecordingParameters)
 
     fun stopRecording(@StopReason reason: Int)
+
+    fun setPaused(paused: Boolean)
 }

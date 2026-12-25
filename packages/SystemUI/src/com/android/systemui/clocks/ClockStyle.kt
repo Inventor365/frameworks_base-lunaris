@@ -74,6 +74,7 @@ import com.android.systemui.statusbar.SysuiStatusBarStateController
 import com.android.systemui.statusbar.phone.BiometricUnlockController
 import com.android.systemui.statusbar.policy.KeyguardStateController
 import com.android.systemui.tuner.TunerService
+import com.android.systemui.util.InteractionBoost
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -248,6 +249,12 @@ class ClockStyle @JvmOverloads constructor(
     private var shadowColor = DEFAULT_SHADOW_COLOR
     private var shadowSoftness = DEFAULT_SHADOW_SOFTNESS
     private var shadowOpacity = DEFAULT_SHADOW_OPACITY
+    private var appliedShadowView: View? = null
+    private var appliedShadowActive = false
+    private var appliedShadowColor = 0
+    private var appliedShadowOpacity = -1
+    private var appliedShadowSoftness = -1
+    private var appliedShadowDensity = 0f
     private var clockFrameMarginTop = DEFAULT_MARGIN_TOP
     private var clockSizeScale = DEFAULT_CLOCK_SIZE
     private var clockFrameMarginStart = DEFAULT_MARGIN_START
@@ -333,6 +340,8 @@ class ClockStyle @JvmOverloads constructor(
     private var clockWobbleOnChargeEnabled = true
     private var wobbleAnimator: ObjectAnimator? = null
     private var wobbleGlowAnimator: android.animation.ValueAnimator? = null
+    private val jellyAnimator = ClockJellyAnimator()
+    private var lastClockDozeAmount = 0f
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -404,15 +413,27 @@ class ClockStyle @JvmOverloads constructor(
         override fun onDozeAmountChanged(linear: Float, eased: Float) {
             if (isHomeScreenClock || isDynamicFace) return
             val amount = if (keepAodClock) 1f else eased
+            val previousAmount = lastClockDozeAmount
+            lastClockDozeAmount = amount
+            if (previousAmount >= 0.98f && amount < previousAmount && !isDozing && !keepAodClock) {
+                InteractionBoost.request(AOD_WAKE_BOOST_MS)
+            }
             parallaxDozeAmount = maxOf(linear, amount).coerceIn(0f, 1f)
             updateClockParallax()
             dynamicClockController?.onDozeAmountChanged(amount)
             updateGlassAmount()
+            if (isDozing || amount > previousAmount) resetClockMakerJellyBounce()
             if (currentClockView !is ClockDesignView) return
             (currentClockView as ClockDesignView).setAodProgress(amount)
             applyClockAlpha()
             applyClockShadow()
             applyClockScale()
+            if (previousAmount > ClockJellyAnimator.AOD_WAKE_THRESHOLD &&
+                amount <= ClockJellyAnimator.AOD_WAKE_THRESHOLD &&
+                !isDynamicClockEnabled && aodAnimEnabled &&
+                !isDozing && !keepAodClock && isClockSwitchingVisible) {
+                playClockMakerJellyBounce(ClockJellyAnimator.Impulse.AOD_WAKE)
+            }
         }
     }
 
@@ -430,8 +451,14 @@ class ClockStyle @JvmOverloads constructor(
     private val parallaxKeyguardCallback = object : KeyguardStateController.Callback {
         override fun onKeyguardShowingChanged() = updateClockParallax()
         override fun onPrimaryBouncerShowingChanged() = updateClockParallax()
-        override fun onKeyguardFadingAwayChanged() = updateClockParallax()
-        override fun onKeyguardGoingAwayChanged() = updateClockParallax()
+        override fun onKeyguardFadingAwayChanged() {
+            if (keyguardStateController.isKeyguardFadingAway) resetAllClockMakerJelly()
+            updateClockParallax()
+        }
+        override fun onKeyguardGoingAwayChanged() {
+            if (keyguardStateController.isKeyguardGoingAway) resetAllClockMakerJelly()
+            updateClockParallax()
+        }
     }
 
     private val parallaxWakefulnessObserver = object : WakefulnessLifecycle.Observer {
@@ -442,6 +469,7 @@ class ClockStyle @JvmOverloads constructor(
 
         override fun onFinishedWakingUp() {
             screenInteractive = powerManager?.isInteractive == true
+            dynamicClockController?.onFinishedWakingUp()
             updateClockParallax()
         }
     }
@@ -495,6 +523,16 @@ class ClockStyle @JvmOverloads constructor(
 
     internal val baseClockStyle: Int get() = clockStyle
     internal val isClockDozing: Boolean get() = isDozing
+    internal val isClockEnteringDoze: Boolean
+        get() = isDozing || statusBarStateController.isDozing ||
+            wakefulnessLifecycle.wakefulness == WakefulnessLifecycle.WAKEFULNESS_GOING_TO_SLEEP
+    internal val isAodAnimEnabled: Boolean get() = aodAnimEnabled
+    internal val isClockMakerFace: Boolean get() = currentClockView is ClockDesignView
+    internal val clockJellyContainer: View? get() = clockContainer
+    internal val clockJellyContent: ViewGroup? get() = currentClockView as? ClockDesignView
+    internal val isKeyguardDismissing: Boolean
+        get() = keepAodClock || keyguardStateController.isKeyguardGoingAway ||
+            keyguardStateController.isKeyguardFadingAway
     internal val isClockSwitchingVisible: Boolean
         get() = isShown && windowVisibility == View.VISIBLE && statusBarStateController.state == StatusBarState.KEYGUARD
     internal val isDynamicClockTransitionRunning: Boolean
@@ -663,10 +701,13 @@ class ClockStyle @JvmOverloads constructor(
         )
     }
 
+    internal fun canMorphHomeClockWith(source: HomeClockMorph): Boolean =
+        isHomeScreenClock && currentClockView is ClockDesignView &&
+            ClockDesignTransition.canMorphLayouts(source.design, clockDesign) &&
+            source.visuals == resolvedMorphVisuals(clockDesign)
+
     internal fun prepareHomeClockTransition(source: HomeClockMorph): Boolean {
-        if (!isHomeScreenClock || currentClockView !is ClockDesignView ||
-            !ClockDesignTransition.canMorphLayouts(source.design, clockDesign) ||
-            source.visuals != resolvedMorphVisuals(clockDesign)) return false
+        if (!canMorphHomeClockWith(source)) return false
         homeMorph = source
         homeMorphFraction = Float.NaN
         return true
@@ -750,9 +791,14 @@ class ClockStyle @JvmOverloads constructor(
             layoutAodGeometry = geometry
         }
         val geometryChanged = currentLayoutGeometry() != layoutClockGeometry
+        val previousProgress = layoutAodProgress
         layoutAodSource = source
         layoutAodProgress = amount
         isDozing = source.isDozing
+        if (source.isDozing || amount > previousProgress) {
+            resetClockMakerJellyBounce()
+            parallaxHost?.resetDynamicClockJelly()
+        }
         if (changed) {
             layoutAodView = view
             layoutAodSourceDesign = source.clockDesign
@@ -781,11 +827,13 @@ class ClockStyle @JvmOverloads constructor(
         val view = currentClockView ?: return null
         val frame = clockContainer ?: return null
         if (!view.isLaidOut || !frame.isLaidOut || view.width <= 0) return null
+        val jellyOffset = parallaxHost?.dynamicClockJellyOffset(frame)
+            ?: jellyAnimator.translationYOffset(frame)
         return ClockLayoutGeometry(
             view.width,
             (if (isDynamicFace) left else 0) + frame.left + frame.translationX + view.left + view.width / 2f,
-            (if (isDynamicFace) top else 0) + frame.top + frame.translationY + view.top +
-                ((view as? ClockDesignView)?.transformPivotY ?: view.height / 2f),
+            (if (isDynamicFace) top else 0) + frame.top + (frame.translationY - jellyOffset) +
+                view.top + ((view as? ClockDesignView)?.transformPivotY ?: view.height / 2f),
         )
     }
 
@@ -1034,6 +1082,7 @@ class ClockStyle @JvmOverloads constructor(
             HomeClockProvider.observeKeyguard()
         }
         isDozing = !isHomeScreenClock && !isDynamicFace && (statusBarStateController.isDozing || keepAodClock)
+        lastClockDozeAmount = if (isHomeScreenClock || isDynamicFace) 0f else clockDozeAmount
         screenInteractive = powerManager?.isInteractive == true
         parallaxDozeAmount = if (isHomeScreenClock || isDynamicFace) 0f
             else maxOf(statusBarStateController.dozeAmount, clockDozeAmount)
@@ -1099,6 +1148,7 @@ class ClockStyle @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         resetHomeClockTransition()
+        resetClockMakerJellyBounce()
         setGlassTransitionAmount(1f)
         super.onDetachedFromWindow()
         parallaxController?.destroy()
@@ -1351,6 +1401,8 @@ class ClockStyle @JvmOverloads constructor(
 
     private fun applyDozing(dozing: Boolean) {
         isDozing = dozing
+        if (dozing) resetClockMakerJellyBounce()
+        else if (!isHomeScreenClock && !isDynamicFace) InteractionBoost.request(AOD_WAKE_BOOST_MS)
         updateClockParallax()
         dynamicClockController?.onDozingChanged()
         if (currentClockView is ClockDesignView) cancelWobbleAnimation()
@@ -1409,6 +1461,7 @@ class ClockStyle @JvmOverloads constructor(
                 .scaleY(AOD_SCALE_DOWN)
                 .setDuration(AOD_ANIM_OUT_MS)
                 .setInterpolator(AccelerateInterpolator(1.5f))
+                .withLayer()
                 .start()
         } else {
             view.scaleX = AOD_SCALE_DOWN
@@ -1419,6 +1472,7 @@ class ClockStyle @JvmOverloads constructor(
                 .scaleY(targetScale)
                 .setDuration(AOD_ANIM_IN_MS)
                 .setInterpolator(OvershootInterpolator(1.2f))
+                .withLayer()
                 .start()
         }
     }
@@ -1484,7 +1538,7 @@ class ClockStyle @JvmOverloads constructor(
         }
         val boundsHeight = if (layoutMorphTarget != null && view is ClockDesignView && view.width > 0) {
             view.contentHeight(view.width).toFloat()
-        } else view.height.toFloat()
+        } else ((view as? ClockDesignView)?.layoutHeight ?: view.height).toFloat()
         bounds.set(0f, 0f, view.width.toFloat(), boundsHeight)
         matrix.mapRect(bounds)
         return bounds.takeUnless { it.isEmpty }
@@ -1590,6 +1644,7 @@ class ClockStyle @JvmOverloads constructor(
     }
 
     private fun updateClockView() {
+        resetClockMakerJellyBounce()
         textGlass.clear()
         removePendingLayoutListener()
         currentClockView?.let { (it.parent as? ViewGroup)?.removeView(it) }
@@ -1780,8 +1835,28 @@ class ClockStyle @JvmOverloads constructor(
     private fun applyClockShadow() {
         val view = currentClockView ?: return
         val progress = if (view is ClockDesignView) clockAodProgress() else if (isDozing) 1f else 0f
-        view.setRenderEffect(if (shadowEnabled && progress < 1f) ClockEffects.shadow(shadowColor,
-            (shadowOpacity * (1f - progress)).roundToInt(), shadowSoftness, resources.displayMetrics.density) else null)
+        val active = shadowEnabled && progress < 1f
+        val rawOpacity = if (active) (shadowOpacity * (1f - progress)).roundToInt() else 0
+        val effectiveOpacity = if (active && progress > 0f && progress < 1f) {
+            ((rawOpacity + 4) / 8 * 8).coerceIn(0, shadowOpacity)
+        } else rawOpacity
+        val density = resources.displayMetrics.density
+        if (appliedShadowView === view && appliedShadowActive == (effectiveOpacity > 0) &&
+            (!appliedShadowActive || (appliedShadowColor == shadowColor &&
+                appliedShadowOpacity == effectiveOpacity &&
+                appliedShadowSoftness == shadowSoftness &&
+                appliedShadowDensity == density))) {
+            return
+        }
+        appliedShadowView = view
+        appliedShadowActive = effectiveOpacity > 0
+        appliedShadowColor = shadowColor
+        appliedShadowOpacity = effectiveOpacity
+        appliedShadowSoftness = shadowSoftness
+        appliedShadowDensity = density
+        view.setRenderEffect(if (effectiveOpacity > 0) {
+            ClockEffects.shadow(shadowColor, effectiveOpacity, shadowSoftness, density)
+        } else null)
     }
 
     private fun applyClockAlpha() {
@@ -2076,7 +2151,11 @@ class ClockStyle @JvmOverloads constructor(
         view.scaleY = scale
         view.pivotX = view.width / 2f
         view.pivotY = (view as? ClockDesignView)?.transformPivotY ?: (view.height / 2f)
-        clockContainer?.clockScale = scale
+        val containerScale = if (view is ClockDesignView && layoutMorphTarget == null) {
+            val progress = clockAodProgress()
+            if (progress > 0f && progress < 1f) layoutScale else scale
+        } else scale
+        clockContainer?.clockScale = containerScale
         disableClippingOnParents(view)
         applyClockTransform()
         layoutAodGeometry?.let { geometry ->
@@ -2138,13 +2217,13 @@ class ClockStyle @JvmOverloads constructor(
     }
 
     private fun disableClippingOnParents(view: View) {
-        clipChildren = false
-        clipToPadding = false
+        if (clipChildren) clipChildren = false
+        if (clipToPadding) clipToPadding = false
         var current: View? = view
         while (current != null && current !== this) {
             (current as? ViewGroup)?.let {
-                it.clipChildren = false
-                it.clipToPadding = false
+                if (it.clipChildren) it.clipChildren = false
+                if (it.clipToPadding) it.clipToPadding = false
             }
             val parent = current.parent
             if (parent !is View) break
@@ -2155,9 +2234,47 @@ class ClockStyle @JvmOverloads constructor(
     private fun isNoColorClock(style: Int): Boolean = NO_COLOR_CLOCKS.contains(style)
     private fun isNoHorizontalMarginClock(style: Int): Boolean = NO_HORIZONTAL_MARGIN_CLOCKS.contains(style)
 
+    internal fun prepareForClockMakerJelly() {
+        cancelWobbleAnimation()
+        clockContainer?.let(::disableClippingOnParents)
+    }
+
+    internal fun playClockMakerJellyBounce(impulse: ClockJellyAnimator.Impulse) {
+        if (isHomeScreenClock || currentClockView !is ClockDesignView) return
+        if (!ValueAnimator.areAnimatorsEnabled()) return
+        val maxAodProgress = if (impulse == ClockJellyAnimator.Impulse.AOD_WAKE) {
+            ClockJellyAnimator.AOD_WAKE_THRESHOLD
+        } else 0f
+        if (isDozing || isKeyguardDismissing || clockAodProgress() > maxAodProgress) return
+        if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE) return
+        val frame = clockContainer ?: return
+        val view = currentClockView as? ClockDesignView ?: return
+        if (frame.width <= 0 || frame.height <= 0 || view.width <= 0) return
+        prepareForClockMakerJelly()
+        jellyAnimator.play(frame, view, impulse)
+    }
+
+    internal fun resetClockMakerJellyBounce() {
+        jellyAnimator.reset()
+    }
+
+    internal fun resetDynamicClockJelly() {
+        dynamicClockController?.resetClockMakerJelly()
+    }
+
+    internal fun dynamicClockJellyOffset(view: View): Float =
+        dynamicClockController?.jellyTranslationYOffset(view) ?: 0f
+
+    private fun resetAllClockMakerJelly() {
+        resetClockMakerJellyBounce()
+        dynamicClockController?.resetClockMakerJelly()
+    }
+
     private fun startWobbleAnimation() {
         val view = currentClockView ?: return
         cancelWobbleAnimation()
+        resetClockMakerJellyBounce()
+        parallaxHost?.resetDynamicClockJelly()
 
         val base = getScaleFactor()
         view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
@@ -2526,6 +2643,7 @@ class ClockStyle @JvmOverloads constructor(
         private const val AOD_SCALE_DOWN = ClockViewTransform.AOD_SCALE_DOWN
         private const val AOD_ANIM_OUT_MS = ClockViewTransform.AOD_ANIM_OUT_MS
         private const val AOD_ANIM_IN_MS = ClockViewTransform.AOD_ANIM_IN_MS
+        private const val AOD_WAKE_BOOST_MS = 650
 
         private const val WOBBLE_RISE_DP = 26f
         private const val WOBBLE_DURATION_MS = 1150L

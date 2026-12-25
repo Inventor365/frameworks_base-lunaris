@@ -38,6 +38,7 @@ import com.android.systemui.Dependency
 import com.android.systemui.biometrics.UdfpsFpIconDrawable
 import com.android.systemui.biometrics.UdfpsGlowRingDrawable
 import com.android.systemui.biometrics.UdfpsIconDrawable
+import com.android.systemui.biometrics.UdfpsThemes
 import com.android.systemui.common.ui.view.TouchHandlingView
 import com.android.systemui.log.TouchHandlingViewLogger
 import com.android.systemui.res.R
@@ -50,7 +51,7 @@ constructor(
     attrs: AttributeSet?,
     defStyleAttrs: Int = 0,
     logger: TouchHandlingViewLogger? = null,
-    tunerService: TunerService,
+    private val tunerService: TunerService,
 ) : FrameLayout(context, attrs, defStyleAttrs), TunerService.Tunable {
 
     val touchHandlingView: TouchHandlingView =
@@ -73,11 +74,17 @@ constructor(
 
     private var animatedIconDrawable: AnimatedStateListDrawable = AnimatedStateListDrawable()
 
-    private final val UDFPS_ICON: String =
-            "system:" + Settings.System.UDFPS_ICON
+    private final val UDFPS_ICON_TYPE: String =
+            "system:" + Settings.System.UDFPS_ICON_TYPE
+
+    private final val UDFPS_CUSTOM_ICON_PATH: String =
+            "system:" + Settings.System.UDFPS_CUSTOM_FP_ICON_PATH
 
     private final val UDFPS_ICON_AOD: String =
             "system:" + Settings.System.UDFPS_ICON_AOD
+
+    private var customUdfpsIcon = false
+    private var customAodUdfpsIcon = false
 
     private val fingerprintDrawable: UdfpsIconDrawable = UdfpsFpIconDrawable(context)
     private val glowRingDrawable: UdfpsGlowRingDrawable =
@@ -86,11 +93,8 @@ constructor(
     private var glowRingClipLifted = false
     private var parentClipOverridden = false
 
-    private val packageInstalled = com.android.internal.util.lunaris.Utils.isPackageInstalled(
-        context, "com.lunaris.udfps.icons"
-    )
-
     init {
+        updateCustomIconFlags()
         setupIconStates()
         setupIconTransitions()
         setupAccessibilityDelegate()
@@ -100,13 +104,14 @@ constructor(
         addBgImageView()
         addIconImageView()
         addTouchHandlingView()
-
-        tunerService.addTunable(this, UDFPS_ICON, UDFPS_ICON_AOD)
     }
 
     override fun onTuningChanged(key: String?, value: String?) {
         when (key) {
-            UDFPS_ICON, UDFPS_ICON_AOD -> {
+            UdfpsThemes.SETTING, UDFPS_ICON_TYPE, UDFPS_CUSTOM_ICON_PATH, UDFPS_ICON_AOD -> {
+                // The theme setting also changes with e.g. wallpaper colors, and
+                // fingerprintDrawable reloads its own content.
+                if (!updateCustomIconFlags()) return
                 iconView.setImageDrawable(null)
                 animatedIconDrawable = AnimatedStateListDrawable()
                 setupIconStates()
@@ -117,12 +122,36 @@ constructor(
         }
     }
 
+    /** Returns whether the fingerprint states need to be set up again. */
+    private fun updateCustomIconFlags(): Boolean {
+        val customIcon = !UdfpsThemes.isDefaultIcon(context)
+        val customAodIcon =
+            Settings.System.getIntForUser(
+                context.contentResolver,
+                Settings.System.UDFPS_ICON_AOD,
+                0,
+                UserHandle.USER_CURRENT,
+            ) != 0
+        val changed = customIcon != customUdfpsIcon || customAodIcon != customAodUdfpsIcon
+        customUdfpsIcon = customIcon
+        customAodUdfpsIcon = customAodIcon
+        return changed
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        tunerService.addTunable(
+            this,
+            UdfpsThemes.SETTING,
+            UDFPS_ICON_TYPE,
+            UDFPS_CUSTOM_ICON_PATH,
+            UDFPS_ICON_AOD,
+        )
         updateGlowRingClipping()
     }
 
     override fun onDetachedFromWindow() {
+        tunerService.removeTunable(this)
         restoreParentClipping()
         super.onDetachedFromWindow()
     }
@@ -185,12 +214,6 @@ constructor(
      * - Drawable properties can be updated using ImageView properties like imageTintList.
      */
     private fun setupIconStates() {
-        val customUdfpsIcon = !UdfpsGlowRingDrawable.isDefaultIcon(mContext, packageInstalled)
-
-        val customAodUdfpsIcon = Settings.System.getIntForUser(
-            mContext.contentResolver, Settings.System.UDFPS_ICON_AOD, 0, UserHandle.USER_CURRENT
-        ) != 0
-
         // Lockscreen States
         // LOCK
         animatedIconDrawable.addState(

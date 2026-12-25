@@ -135,6 +135,7 @@ import com.android.wm.shell.sysui.ShellCommandHandler;
 import com.android.wm.shell.sysui.ShellController;
 import com.android.wm.shell.sysui.ShellInit;
 import com.android.wm.shell.sysui.ShellInterface;
+import com.android.wm.shell.taskoverlay.TaskOverlayController;
 import com.android.wm.shell.taskview.TaskViewFactory;
 import com.android.wm.shell.taskview.TaskViewFactoryController;
 import com.android.wm.shell.taskview.TaskViewRepository;
@@ -909,6 +910,14 @@ public abstract class WMShellBaseModule {
     static RootDisplayAreaOrganizer provideRootDisplayAreaOrganizer(
             @ShellMainThread ShellExecutor mainExecutor, ShellInit shellInit) {
         return new RootDisplayAreaOrganizer(mainExecutor, shellInit);
+    }
+
+    @WMSingleton
+    @Provides
+    static TaskOverlayController provideTaskOverlayController(
+            ShellTaskOrganizer shellTaskOrganizer,
+            @ShellMainThread ShellExecutor mainExecutor) {
+        return new TaskOverlayController(shellTaskOrganizer, mainExecutor);
     }
 
     @WMSingleton

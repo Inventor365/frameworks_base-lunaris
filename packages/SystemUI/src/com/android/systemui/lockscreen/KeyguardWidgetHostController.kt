@@ -14,7 +14,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetProviderInfo
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -48,6 +47,7 @@ import com.android.systemui.statusbar.phone.SystemUIDialogFactory
 import com.android.systemui.statusbar.phone.create
 import com.android.systemui.statusbar.policy.KeyguardStateController
 import com.android.systemui.util.ScrimUtils
+import org.lunaris.lockscreenwidgets.LockscreenWidgetHostView
 import org.lunaris.lockscreenwidgets.viewKey
 import org.lunaris.lockscreenwidgets.WidgetClient
 import org.lunaris.lockscreenwidgets.WidgetContract
@@ -82,7 +82,7 @@ class KeyguardWidgetHostController(
     private var client: WidgetClient? = null
     private var snapshot by mutableStateOf(Bundle())
     private var providerKeys = emptyMap<Int, String>()
-    private val views = mutableMapOf<Int, AppWidgetHostView>()
+    private val views = mutableMapOf<Int, LockscreenWidgetHostView>()
     private val remoteViews = mutableMapOf<Int, RemoteViews?>()
     private val interaction = RemoteViews.InteractionHandler { view, intent, response ->
         if (!canShow() || falsingManager.isFalseTap(FalsingManager.LOW_PENALTY)) false
@@ -141,7 +141,7 @@ class KeyguardWidgetHostController(
         attached = true
         container.addView(body)
         container.onConfigurationChanged = { dismissWidgetDialog(); rebuild(); render(); client?.refresh() }
-        for (key in listOf(WidgetContract.CONFIG, WidgetContract.ENABLED)) {
+        for (key in WidgetContract.SETTINGS) {
             context.contentResolver.registerContentObserver(Settings.Secure.getUriFor(key), false,
                 observer, UserHandle.USER_ALL)
         }
@@ -226,7 +226,7 @@ class KeyguardWidgetHostController(
                     setOnLongClickListener { showWidgetDialog(entry.id); true }
                 }
             } else {
-                val hostView = object : AppWidgetHostView(context, interaction) {
+                val hostView = object : LockscreenWidgetHostView(context, interaction) {
                     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
                         super.onSizeChanged(w, h, oldw, oldh)
                         if (w > 0 && h > 0) client?.change("size", extras = Bundle().apply {
@@ -255,6 +255,9 @@ class KeyguardWidgetHostController(
             }
         }
         grid.setWidgets(entries, create)
+        val blur = snapshot.getBoolean("blur")
+        val clearBackground = snapshot.getBoolean("clearBackground")
+        views.values.forEach { it.setBackgroundStyle(blur, clearBackground) }
     }
 
     private fun showWidgetDialog(id: Int) {

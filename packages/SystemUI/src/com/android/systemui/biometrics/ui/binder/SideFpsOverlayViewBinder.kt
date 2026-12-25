@@ -188,11 +188,8 @@ constructor(
 
     /** Show the side fingerprint sensor indicator */
     private fun show() {
-        if (overlayView?.isAttachedToWindow == true) {
-            Log.d(
-                TAG,
-                "show(): overlayView $overlayView isAttachedToWindow already, ignoring show request",
-            )
+        if (overlayView != null) {
+            Log.d(TAG, "show(): overlayView $overlayView already exists, ignoring show request")
             return
         }
 
@@ -220,7 +217,7 @@ constructor(
         if (overlayView != null) {
             val lottie = overlayView!!.requireViewById<LottieAnimationView>(R.id.sidefps_animation)
             lottie.removeAllLottieOnCompositionLoadedListener()
-            lottie.pauseAnimation()
+            lottie.cancelAnimation()
             Log.d(TAG, "hide(): removing overlayView $overlayView, setting to null")
             windowManager.get().removeView(overlayView)
             overlayView = null
@@ -296,6 +293,5 @@ private fun LottieAnimationView.addOverlayDynamicColor(colorCallbacks: List<Lott
                 PorterDuffColorFilter(callback.color, PorterDuff.Mode.SRC_ATOP)
             }
         }
-        resumeAnimation()
     }
 }

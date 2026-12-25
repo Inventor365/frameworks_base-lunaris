@@ -3,6 +3,7 @@ package com.android.systemui.clocks;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.widget.TextView;
 
@@ -37,6 +38,12 @@ public class WordClockView extends TextView {
 
     private void init() {
         updateClock();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        handler.removeCallbacks(updateTimeRunnable);
         handler.post(updateTimeRunnable);
     }
 
@@ -50,7 +57,10 @@ public class WordClockView extends TextView {
         String minuteInWords = convertToWords(Integer.parseInt(minute));
 
         // Set only the hour and minute in words
-        setText(hourInWords + "\n" + minuteInWords);
+        String text = hourInWords + "\n" + minuteInWords;
+        if (!TextUtils.equals(getText(), text)) {
+            setText(text);
+        }
     }
 
     private String convertToWords(int num) {

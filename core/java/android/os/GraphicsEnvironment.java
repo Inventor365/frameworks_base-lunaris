@@ -33,6 +33,7 @@ import android.util.Log;
 import android.widget.Toast;
 
 import com.android.internal.R;
+import com.android.internal.util.lunaris.GameDriverUtils;
 
 import dalvik.system.VMRuntime;
 
@@ -151,6 +152,8 @@ public class GraphicsEnvironment {
                     0, packageName, getVulkanVersion(pm));
         }
         Trace.traceEnd(Trace.TRACE_TAG_GRAPHICS);
+
+        setupGameDriver(coreSettings, packageName, appInfoWithMetaData);
 
         Trace.traceBegin(Trace.TRACE_TAG_GRAPHICS, "chooseDriver");
         if (!chooseDriver(context, coreSettings, pm, packageName, appInfoWithMetaData)) {
@@ -1024,6 +1027,19 @@ public class GraphicsEnvironment {
         return true;
     }
 
+    private void setupGameDriver(Bundle coreSettings, String packageName, ApplicationInfo ai) {
+        if (!Process.is64Bit() || ai.isPrivilegedApp()
+                || (ai.isSystemApp() && !ai.isUpdatedSystemApp())) {
+            return;
+        }
+        final String path = GameDriverUtils.getDriverPath(
+                coreSettings.getString(Settings.Global.GAME_VULKAN_DRIVERS), packageName);
+        if (path != null) {
+            Log.i(TAG, "Using game Vulkan driver from " + path);
+            setGameDriverPath(path);
+        }
+    }
+
     private static String chooseAbi(ApplicationInfo ai) {
         final String isa = VMRuntime.getCurrentInstructionSet();
         if (ai.primaryCpuAbi != null &&
@@ -1065,6 +1081,7 @@ public class GraphicsEnvironment {
     private static native void setDebugLayers(String layers);
     private static native void setDebugLayersGLES(String layers);
     private static native void setDriverPathAndSphalLibraries(String path, String sphalLibraries);
+    private static native void setGameDriverPath(String path);
     private static native void setGpuStats(String driverPackageName, String driverVersionName,
             long driverVersionCode, long driverBuildTime, String appPackageName, int vulkanVersion);
     private static native void nativeSetAngleInfo(String path, boolean useNativeDriver,

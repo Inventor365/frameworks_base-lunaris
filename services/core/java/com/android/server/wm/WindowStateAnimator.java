@@ -25,9 +25,17 @@ import static android.view.SurfaceControl.METADATA_OWNER_UID;
 import static android.view.SurfaceControl.METADATA_WINDOW_TYPE;
 import static android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
 import static android.view.WindowManager.LayoutParams.PRIVATE_FLAG_IS_ROUNDED_CORNERS_OVERLAY;
+import static android.view.WindowManager.LayoutParams.TYPE_APPLICATION;
+import static android.view.WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG;
 import static android.view.WindowManager.LayoutParams.TYPE_APPLICATION_STARTING;
 import static android.view.WindowManager.LayoutParams.TYPE_BASE_APPLICATION;
 import static android.view.WindowManager.LayoutParams.TYPE_INPUT_METHOD;
+import static android.view.WindowManager.LayoutParams.TYPE_KEYGUARD_DIALOG;
+import static android.view.WindowManager.LayoutParams.TYPE_STATUS_BAR_SUB_PANEL;
+import static android.view.WindowManager.LayoutParams.TYPE_SYSTEM_ALERT;
+import static android.view.WindowManager.LayoutParams.TYPE_SYSTEM_DIALOG;
+import static android.view.WindowManager.LayoutParams.TYPE_SYSTEM_ERROR;
+import static android.view.WindowManager.LayoutParams.TYPE_TOAST;
 
 import static com.android.internal.protolog.WmProtoLogGroups.WM_DEBUG_ANIM;
 import static com.android.internal.protolog.WmProtoLogGroups.WM_DEBUG_DRAW;
@@ -54,19 +62,25 @@ import android.os.Trace;
 import android.util.EventLog;
 import android.util.Slog;
 import android.util.proto.ProtoOutputStream;
+import android.view.Gravity;
 import android.view.Surface.OutOfResourcesException;
 import android.view.SurfaceControl;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.WindowManager.LayoutParams;
 import android.view.animation.AlphaAnimation;
 import android.view.animation.Animation;
+import android.view.animation.AnimationSet;
 import android.view.animation.AnimationUtils;
+import android.view.animation.TranslateAnimation;
 
+import com.android.internal.policy.JellyEnterAnimation;
 import com.android.internal.protolog.ProtoLog;
 import com.android.internal.protolog.common.LogLevel;
 import com.android.server.policy.WindowManagerPolicy;
 
 import java.io.PrintWriter;
+import java.util.List;
 
 /**
  * Keep track of animations and surface operations for a single WindowState.
@@ -548,8 +562,12 @@ class WindowStateAnimator {
                         break;
                 }
                 if (attr >= 0) {
-                    a = mWin.mDisplayContent.mTransitionAnimation.loadAnimationAttr(
-                            mWin.mAttrs, attr);
+                    if (isEntrance && transit == WindowManagerPolicy.TRANSIT_ENTER) {
+                        a = loadEntranceAnimation(attr);
+                    } else {
+                        a = mWin.mDisplayContent.mTransitionAnimation.loadAnimationAttr(
+                                mWin.mAttrs, attr);
+                    }
                 }
             }
             if (ProtoLog.isEnabled(WM_DEBUG_ANIM, LogLevel.VERBOSE)) {
@@ -568,6 +586,76 @@ class WindowStateAnimator {
         }
 
         return mWin.isAnimating(0 /* flags */, ANIMATION_TYPE_WINDOW_ANIMATION);
+    }
+
+    private Animation loadEntranceAnimation(int attr) {
+        final LayoutParams attrs = mWin.mAttrs;
+        final int resId = mWin.mDisplayContent.mTransitionAnimation.getAnimationResId(attrs, attr);
+        final float density = mWin.mDisplayContent.getDisplayMetrics().density;
+
+        if (mService.mDialogBounceEnabled && attrs.type == TYPE_TOAST
+                && resId == com.android.internal.R.anim.toast_enter) {
+            return JellyEnterAnimation.forToast(density);
+        }
+
+        final boolean eligibleDialog =
+                mService.mDialogBounceEnabled && isEligibleJellyDialogWindow(attrs);
+        if (eligibleDialog && (resId == com.android.internal.R.anim.dialog_enter
+                || resId == com.android.internal.R.anim.popup_enter_material)) {
+            return JellyEnterAnimation.forDialog(density);
+        }
+
+        final Animation loadedAnim = mWin.mDisplayContent.mTransitionAnimation.loadAnimationAttr(
+                attrs, attr);
+        if (loadedAnim != null && eligibleDialog
+                && (attrs.type == TYPE_APPLICATION
+                        || attrs.type == TYPE_APPLICATION_ATTACHED_DIALOG)
+                && !containsTranslateAnimation(loadedAnim)) {
+            return JellyEnterAnimation.forDialog(density);
+        }
+        return loadedAnim;
+    }
+
+    private static boolean isEligibleJellyDialogWindow(LayoutParams attrs) {
+        if (!isDialogWindowType(attrs.type)) {
+            return false;
+        }
+        if (attrs.width == ViewGroup.LayoutParams.MATCH_PARENT
+                && attrs.height == ViewGroup.LayoutParams.MATCH_PARENT) {
+            return false;
+        }
+        final int verticalGravity = attrs.gravity & Gravity.VERTICAL_GRAVITY_MASK;
+        return verticalGravity != Gravity.BOTTOM && verticalGravity != Gravity.TOP;
+    }
+
+    private static boolean isDialogWindowType(int type) {
+        switch (type) {
+            case TYPE_APPLICATION:
+            case TYPE_APPLICATION_ATTACHED_DIALOG:
+            case TYPE_SYSTEM_DIALOG:
+            case TYPE_KEYGUARD_DIALOG:
+            case TYPE_SYSTEM_ERROR:
+            case TYPE_SYSTEM_ALERT:
+            case TYPE_STATUS_BAR_SUB_PANEL:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static boolean containsTranslateAnimation(Animation animation) {
+        if (animation instanceof TranslateAnimation) {
+            return true;
+        }
+        if (animation instanceof AnimationSet) {
+            final List<Animation> children = ((AnimationSet) animation).getAnimations();
+            for (int i = 0; i < children.size(); i++) {
+                if (containsTranslateAnimation(children.get(i))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     void dumpDebug(ProtoOutputStream proto, long fieldId) {

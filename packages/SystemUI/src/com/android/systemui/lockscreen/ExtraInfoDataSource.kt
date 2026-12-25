@@ -45,7 +45,6 @@ import com.android.systemui.media.NotificationMediaManager
 import com.android.systemui.statusbar.phone.LyricsFetcher
 import com.android.systemui.statusbar.policy.BluetoothController
 import java.io.File
-import java.time.LocalDate
 import java.util.Calendar
 import org.lunaris.extrainfowidgets.InfoBluetooth
 import org.lunaris.extrainfowidgets.InfoData
@@ -234,11 +233,6 @@ internal class ExtraInfoDataSource(
             }
         }
     private val sensorManager = context.getSystemService(SensorManager::class.java)
-    private val prefs by lazy {
-        context
-            .createDeviceProtectedStorageContext()
-            .getSharedPreferences("extra_info_steps_$userId", Context.MODE_PRIVATE)
-    }
     private val stepsListener =
         object : SensorEventListener {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -246,20 +240,7 @@ internal class ExtraInfoDataSource(
             override fun onSensorChanged(event: SensorEvent) {
                 if (!running) return
                 val counter = event.values.firstOrNull()?.toInt() ?: return
-                val today = LocalDate.now().toString()
-                val last = prefs.getInt("counter", counter)
-                val sameDay = prefs.getString("day", null) == today
-                val previous = if (sameDay) prefs.getInt("steps", 0) else 0
-                val steps =
-                    previous +
-                        if (sameDay) (if (counter >= last) counter - last else counter) else 0
-                prefs
-                    .edit()
-                    .putString("day", today)
-                    .putInt("counter", counter)
-                    .putInt("steps", steps)
-                    .apply()
-                current = current.copy(steps = steps)
+                current = current.copy(steps = DailySteps.record(context, userId, counter))
                 publish()
             }
         }
@@ -344,13 +325,7 @@ internal class ExtraInfoDataSource(
                         .getOrDefault(false)
                 current =
                     current.copy(
-                        steps =
-                            if (
-                                stepsAvailable &&
-                                    prefs.getString("day", null) == LocalDate.now().toString()
-                            )
-                                prefs.getInt("steps", 0)
-                            else null
+                        steps = if (stepsAvailable) DailySteps.today(context, userId) else null
                     )
             }
         }
@@ -720,8 +695,7 @@ internal class ExtraInfoDataSource(
         battery?.let { next = withBattery(next, it) }
         if ("STEPS" in types) {
             if (!stepsAvailable) next = next.copy(steps = null)
-            else if (prefs.getString("day", null) != LocalDate.now().toString())
-                next = next.copy(steps = 0)
+            else if (DailySteps.today(context, userId) == null) next = next.copy(steps = 0)
         }
         if (types.any { it.startsWith("ALARM_") }) next = withAlarm(next)
         if (needsBluetooth) next = next.copy(bluetooth = readBluetooth())

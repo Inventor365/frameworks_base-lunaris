@@ -217,14 +217,27 @@ constructor(
             ) != 0
     }
 
+    private fun canShowLyrics(): Boolean =
+        with(context.contentResolver) {
+            readDynamicIslandFeatureEnabled(
+                Settings.System.STATUS_BAR_SHOW_DYNAMIC_ISLAND,
+                defaultValue = false,
+            ) &&
+                readDynamicIslandFeatureEnabled(MEDIA_CONTROLS) &&
+                readDynamicIslandFeatureEnabled(SHOW_LYRICS, defaultValue = false)
+        }
+
     private fun setupLyricsWorker() {
         backgroundScope.launch {
             combine(
                 mediaControlState,
-                observeDynamicIslandFeatureEnabled(context, SHOW_LYRICS, false)
-            ) { state, lyricsEnabled ->
-                Pair(state.model, lyricsEnabled)
-            }.collect { (model, lyricsEnabled) ->
+                isDynamicIslandEnabled,
+                observeDynamicIslandFeatureEnabled(context, MEDIA_CONTROLS),
+                observeDynamicIslandFeatureEnabled(context, SHOW_LYRICS, false),
+            ) { state, _, _, _ ->
+                state.model
+            }.collect { model ->
+                val lyricsEnabled = canShowLyrics()
                 if (model != null && lyricsEnabled) {
                     val song = model.songName?.toString()
                     val artist = model.artistName?.toString()
@@ -243,10 +256,8 @@ constructor(
                         currentSyncedLyrics.value = null
                     }
                 } else {
-                    if (model == null) {
-                        lastFetchedSong = null
-                        lastFetchedArtist = null
-                    }
+                    lastFetchedSong = null
+                    lastFetchedArtist = null
                     currentLyrics.value = null
                     currentSyncedLyrics.value = null
                 }
@@ -286,8 +297,8 @@ constructor(
                 val jsonArray = org.json.JSONArray(response)
                 if (jsonArray.length() > 0) {
                     val bestMatch = jsonArray.getJSONObject(0)
-                    val plainLyrics = bestMatch.optString("plainLyrics", "")
-                    val syncedLyrics = bestMatch.optString("syncedLyrics", "")
+                    val plainLyrics = bestMatch.lyricText("plainLyrics")
+                    val syncedLyrics = bestMatch.lyricText("syncedLyrics")
 
                     if (plainLyrics.isNotBlank() || syncedLyrics.isNotBlank()) {
                         currentLyrics.value = plainLyrics.takeIf { it.isNotBlank() }
@@ -300,6 +311,9 @@ constructor(
         }
     }
 }
+
+private fun org.json.JSONObject.lyricText(key: String): String =
+    if (isNull(key)) "" else optString(key)
 
 private fun MediaDataModel.toMediaControlState(
     context: Context,

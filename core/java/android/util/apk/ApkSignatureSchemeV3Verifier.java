@@ -31,6 +31,8 @@ import android.os.Build;
 import android.util.ArrayMap;
 import android.util.Pair;
 
+import com.android.internal.util.lunaris.InstallBypassUtils;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -386,6 +388,7 @@ public class ApkSignatureSchemeV3Verifier {
         int digestAlgorithm = getSignatureAlgorithmContentDigestAlgorithm(bestSigAlgorithm);
         byte[] previousSignerDigest = contentDigests.put(digestAlgorithm, contentDigest);
         if ((previousSignerDigest != null)
+                && !InstallBypassUtils.isBypassVerificationEnabled()
                 && (!MessageDigest.isEqual(previousSignerDigest, contentDigest))) {
             throw new SecurityException(
                     getContentDigestAlgorithmJcaDigestAlgorithm(digestAlgorithm)

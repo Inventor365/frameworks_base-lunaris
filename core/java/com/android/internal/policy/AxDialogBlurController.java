@@ -47,6 +47,7 @@ public final class AxDialogBlurController {
     private static final String BLUR_RADIUS = "system_blur_radius";
     private static final float MAX_BLUR_RADIUS_DP = 34f;
     private static final int SURFACE_ALPHA = 0x8A;
+    private static final float MAX_BLURRED_DIM_AMOUNT = 0.25f;
     private static final String[] BLUR_EXCLUDED_PACKAGES = {
             "com.google.android.inputmethod.latin",
 	    "com.google.android.projection.gearhead",
@@ -61,6 +62,7 @@ public final class AxDialogBlurController {
     private final Window mWindow;
     private final View mRootView;
     private final WindowManager.LayoutParams mToastParams;
+    private final String mEnabledSettingKey;
     private final ContentResolver mResolver;
     private final WindowManager mWindowManager;
     private final ArrayMap<View, BackgroundRenderer> mBackgrounds = new ArrayMap<>();
@@ -86,12 +88,15 @@ public final class AxDialogBlurController {
             };
     private boolean mCrossWindowBlurEnabled;
     private boolean mBlurEnabled;
+    private boolean mDimReduced;
+    private float mOriginalDimAmount;
     private int mRadius;
     private int mGeneration;
 
     public static AxDialogBlurController create(Window window, DecorView decor, boolean isDialog) {
         if ((!isDialog && !window.isFloating()
                 && !(window.getCallback() instanceof AlertActivity))
+                || Boolean.TRUE.equals(decor.getTag(R.id.ax_dialog_blur_owned))
                 || !isSupported(window.getContext())) {
             return null;
         }
@@ -124,6 +129,9 @@ public final class AxDialogBlurController {
         mWindow = window;
         mRootView = rootView;
         mToastParams = toastParams;
+        mEnabledSettingKey = toastParams != null
+                ? Settings.System.TOAST_BLUR_ENABLED
+                : Settings.System.DIALOG_BLUR_ENABLED;
         mResolver = context.getContentResolver();
         mWindowManager = windowManager;
         mCustomization = AxBlurCustomization.getInstance(context);
@@ -146,7 +154,8 @@ public final class AxDialogBlurController {
 
     public void start() {
         final Handler handler = mRootView.getHandler();
-        if (mObservers != null || handler == null) return;
+        if (mObservers != null || handler == null
+                || Boolean.TRUE.equals(mRootView.getTag(R.id.ax_dialog_blur_owned))) return;
 
         final BlurObservers observers = new BlurObservers(handler);
         mObservers = observers;
@@ -158,7 +167,7 @@ public final class AxDialogBlurController {
         mResolver.registerContentObserver(Settings.Secure.getUriFor(BLUR_RADIUS), false,
                 observers.mSettingsObserver);
         mResolver.registerContentObserver(
-                Settings.System.getUriFor(Settings.System.DIALOG_BLUR_ENABLED), false,
+                Settings.System.getUriFor(mEnabledSettingKey), false,
                 observers.mSettingsObserver);
         mWindowManager.addCrossWindowBlurEnabledListener(handler::post, observers.mBlurListener);
         mRootView.getViewTreeObserver().addOnPreDrawListener(mPreDrawListener);
@@ -246,7 +255,7 @@ public final class AxDialogBlurController {
         final boolean enabled = mCrossWindowBlurEnabled
                 && Settings.Global.getInt(mResolver, Settings.Global.DISABLE_WINDOW_BLURS,
                         defaultDisabled) == 0
-                && Settings.System.getInt(mResolver, Settings.System.DIALOG_BLUR_ENABLED, 1) != 0;
+                && Settings.System.getInt(mResolver, mEnabledSettingKey, 1) != 0;
         mBlurEnabled = enabled;
         final float maxRadius = MAX_BLUR_RADIUS_DP
                 * mContext.getResources().getDisplayMetrics().density;
@@ -280,6 +289,28 @@ public final class AxDialogBlurController {
         if (mWindow != null && hadBackgrounds != hasBlurBackgrounds()) {
             ((DecorView) mRootView).updateSystemDialogBlurOpacity();
         }
+        updateDimAmount();
+    }
+
+    private void updateDimAmount() {
+        if (mWindow == null) return;
+        final boolean reduceDim = hasBlurBackgrounds() && shouldDrawBlur();
+        if (mDimReduced == reduceDim) return;
+        mDimReduced = reduceDim;
+        final float dimAmount = mWindow.getAttributes().dimAmount;
+        if (reduceDim) {
+            mOriginalDimAmount = dimAmount;
+            if (dimAmount > MAX_BLURRED_DIM_AMOUNT) {
+                mWindow.setDimAmount(MAX_BLURRED_DIM_AMOUNT);
+            }
+        } else if (dimAmount == MAX_BLURRED_DIM_AMOUNT && mOriginalDimAmount > dimAmount) {
+            mWindow.setDimAmount(mOriginalDimAmount);
+        }
+    }
+
+    private boolean shouldDrawBlur() {
+        return mRadius > 0 || (mBlurEnabled
+                && (mCustomizationState.tintEnabled || mCustomizationState.rim.isLiquidGlass()));
     }
 
     private void addBackgrounds(View view) {
@@ -364,8 +395,8 @@ public final class AxDialogBlurController {
 
         public void draw(Canvas canvas, Drawable background) {
             final ViewRootImpl root = mView.getViewRootImpl();
-            final boolean drawBlur = mRadius > 0
-                    || (mBlurEnabled && mCustomizationState.tintEnabled);
+            final boolean hasLiquidGlass = mBlurEnabled && mCustomizationState.rim.isLiquidGlass();
+            final boolean drawBlur = shouldDrawBlur();
             final boolean drawRim = mBlurEnabled && mCustomizationState.rim.enabled;
             if ((!drawBlur && !drawRim)
                     || !canvas.isHardwareAccelerated() || root == null
@@ -406,6 +437,16 @@ public final class AxDialogBlurController {
                 }
                 mBlur.setBounds(surfaceBounds);
                 mBlur.setBlurRadius(mRadius);
+                final float density = mView.getResources().getDisplayMetrics().density;
+                if (hasLiquidGlass) {
+                    mBlur.setLiquidGlass(
+                            mCustomizationState.rim.resolveLiquidRefractionPx(density),
+                            mCustomizationState.rim.resolveLiquidBevelWidthPx(density),
+                            mCustomizationState.rim.resolveLiquidChroma(),
+                            mCustomizationState.rim.resolveLiquidEdgePower());
+                } else {
+                    mBlur.setLiquidGlass(0f, 0f, 0f, 0f);
+                }
                 final int tint = mCustomizationState.resolveTint(mContext, Color.TRANSPARENT);
                 mBlur.setColor((tint & 0x00ffffff)
                         | (Math.round(Color.alpha(tint) * background.getAlpha() / 255f) << 24));
@@ -459,6 +500,7 @@ public final class AxDialogBlurController {
 
         private void clearBlur() {
             if (mBlur != null) {
+                mBlur.setLiquidGlass(0f, 0f, 0f, 0f);
                 mBlur.setBlurRadius(0);
                 mBlur = null;
             }

@@ -992,10 +992,7 @@ public class ActivityManagerService extends IActivityManager.Stub
         final int pid = app.getPid();
         synchronized (mPidsSelfLocked) {
             mPidsSelfLocked.doAddInternal(pid, app);
-            ProcessFreezerManager freezer = ProcessFreezerManager.getInstance();
-            if (freezer != null && freezer.useFreezerManager()) {
-                freezer.addPidLocked(app);
-            }
+            ProcessFreezerManager.getInstance().addPidLocked(app);
         }
         synchronized (sActiveProcessInfoSelfLocked) {
             if (app.processInfo != null) {
@@ -1018,9 +1015,11 @@ public class ActivityManagerService extends IActivityManager.Stub
         synchronized (mPidsSelfLocked) {
             removed = mPidsSelfLocked.doRemoveInternal(pid, app);
             ProcessFreezerManager freezer = ProcessFreezerManager.getInstance();
-            if (freezer != null && freezer.useFreezerManager()) {
-                freezer.removePidLocked(pid, app);
-                freezer.startUnfreeze(app.processName, ProcessFreezerManager.REMOVE_PROCESS_UNFREEZE);
+            freezer.removePidLocked(pid, app);
+            if (freezer.hasActiveState() && freezer.isMainProcess(app.processName)
+                    && app.info != null) {
+                freezer.startUnfreeze(app.info.packageName,
+                        ProcessFreezerManager.REMOVE_PROCESS_UNFREEZE);
             }
         }
         if (removed) {
@@ -5457,7 +5456,8 @@ public class ActivityManagerService extends IActivityManager.Stub
         showMteOverrideNotificationIfActive();
 
         t.traceEnd();
-        ProcessFreezerManager.getInstance().init(mFreezer);
+        ProcessFreezerManager.getInstance().init(mContext, mFreezer,
+                mCachedAppOptimizer.mFreezerLock);
 
         if (mAudioPlaybackTracker == null) {
             mAudioPlaybackTracker = new AudioPlaybackProcessTracker(this, mHandler.getLooper());
@@ -13744,6 +13744,11 @@ public class ActivityManagerService extends IActivityManager.Stub
             app.mPredecessor = null;
         }
 
+        mHandler.removeMessages(CONTENT_PROVIDER_PUBLISH_TIMEOUT_MSG, app);
+        mHandler.removeMessages(PROC_START_TIMEOUT_MSG, app);
+        mHandler.removeMessages(BIND_APPLICATION_TIMEOUT_SOFT_MSG, app);
+        mHandler.removeMessages(BIND_APPLICATION_TIMEOUT_HARD_MSG, app);
+
         // If the caller is restarting this app, then leave it in its
         // current lists and let the caller take care of it.
         if (restarting) {
@@ -13793,9 +13798,6 @@ public class ActivityManagerService extends IActivityManager.Stub
         } else if (pid > 0 && pid != MY_PID) {
             // Goodbye!
             removePidLocked(pid, app);
-            mHandler.removeMessages(PROC_START_TIMEOUT_MSG, app);
-            mHandler.removeMessages(BIND_APPLICATION_TIMEOUT_SOFT_MSG, app);
-            mHandler.removeMessages(BIND_APPLICATION_TIMEOUT_HARD_MSG, app);
             mBatteryStatsService.noteProcessFinish(app.processName, app.info.uid);
             if (app.isolated) {
                 mBatteryStatsService.removeIsolatedUid(app.uid, app.info.uid);

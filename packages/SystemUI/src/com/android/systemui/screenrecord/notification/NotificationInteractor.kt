@@ -22,7 +22,12 @@ import com.android.systemui.screenrecord.ScreenRecordingAudioSource
 /** Notifies user about different stages of screen recording flow. */
 interface NotificationInteractor {
 
-    fun notifyRecording(notificationId: Int, audioSource: ScreenRecordingAudioSource)
+    fun notifyRecording(
+        notificationId: Int,
+        audioSource: ScreenRecordingAudioSource,
+        recordedDurationMs: Long = 0L,
+        isPaused: Boolean = false,
+    )
 
     fun notifyProcessing(notificationId: Int, audioSource: ScreenRecordingAudioSource)
 

@@ -297,4 +297,7 @@
 
   <!-- View tag associating a view with its id for widget metrics. -->
   <item type="id" name="remoteViewsMetricsId" />
+
+  <!-- Menu item that copies the selected links after cleaning them. -->
+  <item type="id" name="copy_clean" />
 </resources>

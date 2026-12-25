@@ -176,17 +176,26 @@ class PulseViewController @Inject constructor(
 
     private fun updatePulseDisplay(show: Boolean) {
         mainScope.launch {
-            if (show) {
-                audioProcessor.startCapture()
-                view.setVisibility(true, animate = true, durationMs = PULSE_FADE_IN_DURATION_MS)
-            } else if (pulseEnabled && hapticsMode > 1) {
-                audioProcessor.startCapture()
-                view.setVisibility(false, animate = true, durationMs = PULSE_FADE_OUT_DURATION_MS)
-            } else {
-                view.setVisibility(false, animate = true, durationMs = PULSE_FADE_OUT_DURATION_MS)
-                audioProcessor.stopCapture()
-                bassHaptics.reset()
-            }
+            updateCapture()
+            view.setVisibility(
+                show,
+                animate = true,
+                durationMs = if (show) PULSE_FADE_IN_DURATION_MS else PULSE_FADE_OUT_DURATION_MS
+            )
+        }
+    }
+
+    private fun updateCapture() {
+        val enabled = pulseEnabled
+        val keepAttached = !isScreenOff || settingsRepository.isPulseShowOnAmbient()
+        if (enabled && (pulseRunning || (hapticsMode > 1 && isMediaPlaying))) {
+            audioProcessor.startCapture()
+        } else if (enabled && isMediaPlaying && keepAttached) {
+            audioProcessor.pauseCapture()
+            bassHaptics.reset()
+        } else {
+            audioProcessor.stopCapture()
+            bassHaptics.reset()
         }
     }
 
@@ -204,6 +213,7 @@ class PulseViewController @Inject constructor(
     override fun onPlaybackStateChanged(state: Int) {
         isMediaPlaying = state == PlaybackState.STATE_PLAYING
         updateState()
+        mainScope.launch { updateCapture() }
     }
 
     override fun onMediaColorsChanged(color: Int) {
@@ -277,6 +287,7 @@ class PulseViewController @Inject constructor(
         pulseRunning = false
         isScreenOff = true
         updateState()
+        mainScope.launch { updateCapture() }
     }
 
     override fun onStartedWakingUp() {

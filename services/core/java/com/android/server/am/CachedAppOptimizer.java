@@ -1307,6 +1307,9 @@ public class CachedAppOptimizer {
 
         opt.setFreezerOverride(false);
         if (pid == 0 || !opt.isFrozen()) {
+            if (pid != 0) {
+                ProcessFreezerManager.getInstance().unfreezeProcessIfFrozenLocked(app);
+            }
             return false;
         }
 
@@ -1412,6 +1415,7 @@ public class CachedAppOptimizer {
         synchronized (mFreezerLock) {
             app = mFrozenProcesses.get(pid);
             if (app == null) {
+                ProcessFreezerManager.getInstance().unfreezeProcessByPidIfFrozenLocked(pid);
                 return;
             }
             Slog.d(TAG_AM, "quick sync unfreeze " + pid + " for " +  reason);
@@ -2333,35 +2337,42 @@ public class CachedAppOptimizer {
 
                 Slog.d(TAG_AM, "freezing " + pid + " " + name);
 
-                // Freeze binder interface before the process, to flush any
-                // transactions that might be pending.
-                try {
-                    if (mFreezer.freezeBinder(pid, true, FREEZE_BINDER_TIMEOUT_MS) != 0) {
-                        handleBinderFreezerFailure(proc, "outstanding txns");
-                        return;
-                    }
-                } catch (RuntimeException e) {
-                    Slog.e(TAG_AM, "Unable to freeze binder for " + pid + " " + name);
-                    mFreezeHandler.post(() -> {
-                        synchronized (mAm) {
-                            proc.killLocked("Unable to freeze binder interface",
-                                    ApplicationExitInfo.REASON_FREEZER,
-                                    ApplicationExitInfo.SUBREASON_FREEZER_BINDER_IOCTL, true);
-                        }
-                    });
-                }
-
+                final ProcessFreezerManager launchFreezer = ProcessFreezerManager.getInstance();
+                final boolean trackSystemFreeze = launchFreezer.onSystemFreezeStart(proc);
                 long unfreezeTime = opt.getFreezeUnfreezeTime();
-
                 try {
-                    traceAppFreeze(proc.processName, pid, -1);
-                    mFreezer.setProcessFrozen(pid, proc.uid, true);
-                    opt.setFreezeUnfreezeTime(SystemClock.uptimeMillis());
-                    opt.setFrozen(true);
-                    opt.setHasCollectedFrozenPSS(false);
-                    mFrozenProcesses.put(pid, proc);
-                } catch (Exception e) {
-                    Slog.w(TAG_AM, "Unable to freeze " + pid + " " + name);
+                    // Freeze binder interface before the process, to flush any
+                    // transactions that might be pending.
+                    try {
+                        if (mFreezer.freezeBinder(pid, true, FREEZE_BINDER_TIMEOUT_MS) != 0) {
+                            handleBinderFreezerFailure(proc, "outstanding txns");
+                            return;
+                        }
+                    } catch (RuntimeException e) {
+                        Slog.e(TAG_AM, "Unable to freeze binder for " + pid + " " + name);
+                        mFreezeHandler.post(() -> {
+                            synchronized (mAm) {
+                                proc.killLocked("Unable to freeze binder interface",
+                                        ApplicationExitInfo.REASON_FREEZER,
+                                        ApplicationExitInfo.SUBREASON_FREEZER_BINDER_IOCTL, true);
+                            }
+                        });
+                    }
+
+                    try {
+                        traceAppFreeze(proc.processName, pid, -1);
+                        mFreezer.setProcessFrozen(pid, proc.uid, true);
+                        opt.setFreezeUnfreezeTime(SystemClock.uptimeMillis());
+                        opt.setFrozen(true);
+                        opt.setHasCollectedFrozenPSS(false);
+                        mFrozenProcesses.put(pid, proc);
+                    } catch (Exception e) {
+                        Slog.w(TAG_AM, "Unable to freeze " + pid + " " + name);
+                    }
+                } finally {
+                    if (trackSystemFreeze) {
+                        launchFreezer.onSystemFreezeEnd(pid);
+                    }
                 }
 
                 unfrozenDuration = opt.getFreezeUnfreezeTime() - unfreezeTime;

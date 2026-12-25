@@ -33,4 +33,5 @@ data class ScreenRecordingParameters(
     val fileSizeBytes: Long = 0L,
     val bitrateMultiplier: Float = 1.0f,
     val shouldShowFrontCamera: Boolean = false,
+    val shouldShowMarkup: Boolean = false,
 )

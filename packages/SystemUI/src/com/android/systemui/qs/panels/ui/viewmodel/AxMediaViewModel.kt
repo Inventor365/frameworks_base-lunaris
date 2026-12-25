@@ -296,8 +296,11 @@ constructor(
         }
     }
 
-    fun runAction(action: MediaActionModel.Action) {
-        falsingSystem.runIfNotFalseTap(FalsingManager.MODERATE_PENALTY) { action.onClick?.invoke() }
+    fun runAction(action: MediaActionModel.Action, onAccepted: () -> Unit = {}) {
+        falsingSystem.runIfNotFalseTap(FalsingManager.MODERATE_PENALTY) {
+            onAccepted()
+            action.onClick?.invoke()
+        }
     }
 
     private fun Offset.isHorizontal(): Boolean = abs(x) >= abs(y)

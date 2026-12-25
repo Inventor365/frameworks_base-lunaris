@@ -129,6 +129,7 @@ import com.android.systemui.qs.panels.shared.model.LunarisQsRimSettings
 import com.android.systemui.qs.panels.shared.model.LunarisQsBluetoothTileStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsSliderStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsMediaStyle
+import com.android.systemui.qs.panels.shared.model.LunarisQsMediaWideStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsNotificationMediaStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsSpacing
 import com.android.systemui.qs.panels.shared.model.LunarisQsStrokeWidths
@@ -436,21 +437,23 @@ fun LunariQsPanelSettings(
                         title = stringResource(R.string.ax_qs_settings_media_wide_style),
                         selected = viewModel.mediaWideStyle.settingValue,
                         options =
-                            LunarisQsMediaStyle.entries.map { style ->
+                            LunarisQsMediaWideStyle.entries.map { style ->
                                 style.settingValue to
                                     stringResource(
                                         when (style) {
-                                            LunarisQsMediaStyle.ARTWORK ->
+                                            LunarisQsMediaWideStyle.ARTWORK ->
                                                 R.string.ax_qs_settings_style_artwork
-                                            LunarisQsMediaStyle.ALBUM_COVER ->
+                                            LunarisQsMediaWideStyle.ALBUM_COVER ->
                                                 R.string.ax_qs_settings_style_album_cover
-                                            LunarisQsMediaStyle.ONE_UI ->
+                                            LunarisQsMediaWideStyle.ONE_UI ->
                                                 R.string.ax_qs_settings_style_one_ui
+                                            LunarisQsMediaWideStyle.COS ->
+                                                R.string.ax_qs_settings_style_cos
                                         }
                                     )
                             },
                         onSelect = {
-                            viewModel.setMediaWideStyle(LunarisQsMediaStyle.fromSetting(it))
+                            viewModel.setMediaWideStyle(LunarisQsMediaWideStyle.fromSetting(it))
                         },
                     )
                 }
@@ -900,6 +903,8 @@ fun LunariQsPanelSettings(
                                                 R.string.ax_qs_settings_style_album_cover
                                             LunarisQsNotificationMediaStyle.ARTWORK ->
                                                 R.string.ax_qs_settings_style_artwork
+                                            LunarisQsNotificationMediaStyle.COS ->
+                                                R.string.ax_qs_settings_style_cos
                                         }
                                     )
                             },

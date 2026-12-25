@@ -1234,6 +1234,7 @@ public class AudioService extends IAudioService.Stub
     private PowerManager.WakeLock mAudioEventWakeLock;
 
     private final MediaFocusControl mMediaFocusControl;
+    private final SeparateAppSoundController mSeparateAppSoundController;
 
     // Pre-scale for Bluetooth Absolute Volume
     private float[] mPrescaleAbsoluteVolume = new float[] {
@@ -1781,6 +1782,8 @@ public class AudioService extends IAudioService.Stub
         mDisplayManager = context.getSystemService(DisplayManager.class);
 
         mMusicFxHelper = new MusicFxHelper(mContext, mAudioHandler);
+        mSeparateAppSoundController =
+                new SeparateAppSoundController(mContext, mAudioHandler, mMediaFocusControl);
 
         mHardeningEnforcer = new HardeningEnforcer(mContext, isPlatformAutomotive(),
                 mShouldEnableAllHardening,
@@ -2065,6 +2068,8 @@ public class AudioService extends IAudioService.Stub
 
         updateVibratorInfos();
 
+        mSeparateAppSoundController.onSystemReady();
+
         synchronized (mSupportedSystemUsagesLock) {
             AudioSystem.setSupportedSystemUsages(mSupportedSystemUsages);
         }
@@ -2262,6 +2267,8 @@ public class AudioService extends IAudioService.Stub
 
         // Restore setParameters and other queued setters.
         mRestorableParameters.restoreAll();
+
+        mSeparateAppSoundController.onAudioServerDied();
 
         final int forDock = mDockAudioMediaEnabled ?
                 AudioSystem.FORCE_DIGITAL_DOCK : AudioSystem.FORCE_NONE;
@@ -13689,6 +13696,7 @@ public class AudioService extends IAudioService.Stub
         dumpFlags(pw);
         mHardeningLogger.dump(pw);
         mMediaFocusControl.dump(pw);
+        mSeparateAppSoundController.dump(pw);
         dumpStreamStates(pw);
         dumpVolumeGroups(pw);
         dumpRingerMode(pw);

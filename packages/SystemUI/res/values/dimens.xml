@@ -125,6 +125,18 @@
     <dimen name="navigation_edge_cancelled_arrow_height">0dp</dimen>
     <dimen name="navigation_edge_cancelled_edge_corners">6dp</dimen>
 
+    <dimen name="navigation_edge_stock_arrow_thickness">4dp</dimen>
+    <dimen name="navigation_edge_stock_entry_margin">4dp</dimen>
+    <dimen name="navigation_edge_stock_entry_arrow_length">8.6dp</dimen>
+    <dimen name="navigation_edge_stock_entry_arrow_height">5dp</dimen>
+    <dimen name="navigation_edge_stock_pre_threshold_margin">4dp</dimen>
+    <dimen name="navigation_edge_stock_pre_threshold_arrow_length">8dp</dimen>
+    <dimen name="navigation_edge_stock_pre_threshold_arrow_height">5.6dp</dimen>
+    <dimen name="navigation_edge_stock_active_arrow_length">6.4dp</dimen>
+    <dimen name="navigation_edge_stock_active_arrow_height">7.2dp</dimen>
+    <dimen name="navigation_edge_stock_stretched_arrow_length">5.6dp</dimen>
+    <dimen name="navigation_edge_stock_stretched_arrow_height">8dp</dimen>
+
     <!--
          NOTICE: STATUS BAR INTERNALS. DO NOT READ THESE OUTSIDE OF STATUS BAR.
 
@@ -2324,5 +2336,8 @@
     <!-- Tile Details end -->
 
     <dimen name="wifi_standard_spacer_width">1sp</dimen>
+
+    <dimen name="toast_jelly_horizontal_padding">16dp</dimen>
+    <dimen name="toast_jelly_vertical_padding">12dp</dimen>
 
 </resources>

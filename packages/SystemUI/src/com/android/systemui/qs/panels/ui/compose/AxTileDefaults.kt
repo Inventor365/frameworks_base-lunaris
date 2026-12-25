@@ -344,11 +344,23 @@ fun AxLargeTileContent(
                         },
                 contentAlignment = Alignment.Center,
             ) {
-                SmallTileContent(
-                    iconProvider = iconProvider,
-                    color = colors.icon,
-                    size = { AxTileDefaults.LargeIconSize * scale },
-                )
+                if (deviceArtwork != null && span == AxQsSpan.TileWideDefault) {
+                    Image(
+                        painter = rememberDrawablePainter(deviceArtwork),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier =
+                            Modifier.size(40.dp * scale)
+                                .clip(CircleShape)
+                                .background(Color.White),
+                    )
+                } else {
+                    SmallTileContent(
+                        iconProvider = iconProvider,
+                        color = colors.icon,
+                        size = { AxTileDefaults.LargeIconSize * scale },
+                    )
+                }
             }
 
             if (isDualTarget && !useDualTargetStyle) {

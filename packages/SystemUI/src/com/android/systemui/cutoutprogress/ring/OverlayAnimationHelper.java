@@ -52,6 +52,9 @@ public final class OverlayAnimationHelper {
     private static final int MAX_ANIM_MS = 800;
     private static final float INTENSITY_POP = 1.5f;
     private static final float POP_SCALE_FACTOR = 0.08f;
+    private static final float POP_OVERSHOOT_PEAK = 1.25f;
+    public static final float MAX_DISPLAY_SCALE =
+            1f + POP_SCALE_FACTOR * INTENSITY_POP * POP_OVERSHOOT_PEAK;
     private static final float SEGMENT_SHINE_BLEND = 0.4f;
     private static final float PULSE_MIN_ALPHA = 0.7f;
     private static final long PULSE_DURATION_MS = 400L;

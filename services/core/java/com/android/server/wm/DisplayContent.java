@@ -912,6 +912,14 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
                 return true;
             }
 
+            final Task rootTask = activity.getRootTask();
+            if (rootTask != null && rootTask.isFloatingOrganizedRootTask()
+                    && rootTask != focusedApp.getRootTask() && focusedApp.isVisibleRequested()) {
+                ProtoLog.v(WM_DEBUG_FOCUS_LIGHT, "findFocusedWindow: Skipping %s floating above"
+                        + " focused app=%s", w, focusedApp);
+                return false;
+            }
+
             // If the candidate activity is currently being embedded in the focused task, the
             // activity cannot be focused unless it is on the same TaskFragment as the focusedApp's.
             TaskFragment parent = activity.getTaskFragment();
@@ -4964,7 +4972,8 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
         if (imeLayeringTarget == null) {
             return false;
         }
-        if (shouldComputeImeParentForEmbeddedActivity(imeLayeringTarget, imeInputTarget)) {
+        if (shouldComputeImeParentForEmbeddedActivity(imeLayeringTarget, imeInputTarget)
+                || isFloatingAboveImeInputTarget(imeLayeringTarget, imeInputTarget)) {
             return true;
         }
         // Ensure changing the IME parent when the layering target that may use IME has
@@ -5029,6 +5038,20 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
             return false;
         }
         return imeLayeringTarget.compareTo(inputTargetWindow) > 0;
+    }
+
+    private static boolean isFloatingAboveImeInputTarget(@NonNull WindowState imeLayeringTarget,
+            @Nullable InputTarget imeInputTarget) {
+        final ActivityRecord layeringApp = imeLayeringTarget.mActivityRecord;
+        final ActivityRecord inputApp =
+                imeInputTarget != null ? imeInputTarget.getActivityRecord() : null;
+        if (layeringApp == null || inputApp == null
+                || inputApp != imeLayeringTarget.mDisplayContent.mFocusedApp) {
+            return false;
+        }
+        final Task rootTask = layeringApp.getRootTask();
+        return rootTask != null && rootTask.isFloatingOrganizedRootTask()
+                && rootTask != inputApp.getRootTask();
     }
 
     void setLayoutNeeded() {

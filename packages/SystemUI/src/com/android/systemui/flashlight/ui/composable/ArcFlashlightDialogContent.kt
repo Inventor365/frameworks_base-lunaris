@@ -369,6 +369,92 @@ private fun ArcFlashlightHeader(
 }
 
 @Composable
+fun ArcFlashlightInlineCard(
+    enabled: Boolean,
+    level: Int,
+    maxLevel: Int,
+    isAdjustable: Boolean,
+    onToggle: () -> Unit,
+    onSetLevelTemporary: (Int) -> Unit,
+    onSetLevel: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val safeMax = maxLevel.coerceAtLeast(1)
+    val activeLevel = if (enabled) level.coerceIn(1, safeMax) else 0
+    var isDragging by remember(safeMax) { mutableStateOf(false) }
+    var dragProgress by remember(safeMax) {
+        mutableFloatStateOf(levelToVerticalProgress(activeLevel, safeMax))
+    }
+    var lastHapticLevel by remember(safeMax) { mutableIntStateOf(activeLevel) }
+
+    val modelProgress = levelToVerticalProgress(activeLevel, safeMax)
+    val targetProgress = if (isDragging) dragProgress else modelProgress
+    val animatedProgress by
+        animateFloatAsState(
+            targetValue = targetProgress.coerceIn(0f, 1f),
+            animationSpec =
+                if (isDragging) {
+                    spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessHigh,
+                    )
+                } else {
+                    spring(
+                        dampingRatio = 0.84f,
+                        stiffness = Spring.StiffnessMediumLow,
+                    )
+                },
+            label = "ArcFlashlightInlineProgress",
+        )
+    val effectiveEnabled = if (isDragging) dragProgress > 0.05f else enabled
+    val view = LocalView.current
+
+    ArcFlashlightCard(
+        enabled = effectiveEnabled,
+        verticalProgress = animatedProgress,
+        currentLevel = activeLevel,
+        maxLevel = safeMax,
+        isAdjustable = isAdjustable && safeMax > 1,
+        onToggle = {
+            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            onToggle()
+        },
+        onDragStart = {
+            isDragging = true
+            dragProgress = levelToVerticalProgress(activeLevel, safeMax)
+            lastHapticLevel = activeLevel
+        },
+        onDragProgress = { newProgress ->
+            dragProgress = newProgress.coerceIn(0f, 1f)
+            val newLevel = verticalProgressToLevel(dragProgress, safeMax)
+            if (newLevel != lastHapticLevel) {
+                lastHapticLevel = newLevel
+                if (newLevel > 0) {
+                    onSetLevelTemporary(newLevel)
+                }
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+        },
+        onDragEnd = {
+            val finalLevel = verticalProgressToLevel(dragProgress, safeMax)
+            isDragging = false
+            if (finalLevel <= 0) {
+                onToggle()
+            } else {
+                onSetLevel(finalLevel)
+            }
+        },
+        onAccessibilitySetLevel = { targetLevel ->
+            val clamped = targetLevel.coerceIn(0, safeMax)
+            if (clamped <= 0) onToggle() else onSetLevel(clamped)
+        },
+        showBlurBackdrop = false,
+        showBorder = false,
+        modifier = modifier,
+    )
+}
+
+@Composable
 private fun ArcFlashlightCard(
     enabled: Boolean,
     verticalProgress: Float,
@@ -381,6 +467,8 @@ private fun ArcFlashlightCard(
     onDragEnd: () -> Unit,
     onAccessibilitySetLevel: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    showBlurBackdrop: Boolean = true,
+    showBorder: Boolean = true,
 ) {
     val density = LocalDensity.current
     val shape = RoundedCornerShape(CARD_CORNER_RADIUS)
@@ -441,8 +529,8 @@ private fun ArcFlashlightCard(
     BoxWithConstraints(
         modifier =
             modifier
-                .clip(shape)
-                .border(0.5.dp, Color(0x16FFFFFF), shape)
+                .then(if (showBlurBackdrop || showBorder) Modifier.clip(shape) else Modifier)
+                .then(if (showBorder) Modifier.border(0.5.dp, Color(0x16FFFFFF), shape) else Modifier)
                 .clearAndSetSemantics {
                     contentDescription = label
                     stateDescription = stateDesc
@@ -520,23 +608,25 @@ private fun ArcFlashlightCard(
                     }
                 }
     ) {
-        val heightScale = (maxHeight / REF_CARD_HEIGHT_DP.dp).coerceIn(0.6f, 1.15f)
+        val heightScale = (maxHeight / REF_CARD_HEIGHT_DP.dp).coerceIn(0.36f, 1.15f)
         val scaledIconSize = ICON_SIZE * heightScale
         val scaledIconBottomMargin = ICON_BOTTOM_MARGIN * heightScale
 
-        AndroidView(
-            factory = { ctx ->
-                ArcFlashlightCardBlurView(
-                    context = ctx,
-                    cornerRadiusPx = cornerRadiusPx,
-                    blurRadiusPx = blurRadiusPx,
-                )
-            },
-            update = { view ->
-                view.updateParams(cornerRadiusPx = cornerRadiusPx, blurRadiusPx = blurRadiusPx)
-            },
-            modifier = Modifier.matchParentSize(),
-        )
+        if (showBlurBackdrop) {
+            AndroidView(
+                factory = { ctx ->
+                    ArcFlashlightCardBlurView(
+                        context = ctx,
+                        cornerRadiusPx = cornerRadiusPx,
+                        blurRadiusPx = blurRadiusPx,
+                    )
+                },
+                update = { view ->
+                    view.updateParams(cornerRadiusPx = cornerRadiusPx, blurRadiusPx = blurRadiusPx)
+                },
+                modifier = Modifier.matchParentSize(),
+            )
+        }
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             val iconSizePx = scaledIconSize.toPx()

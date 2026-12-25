@@ -79,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -182,17 +183,20 @@ private fun IosMusicPlayerContent(
     }
 
     // Pulsing icon alpha when playing
-    val infiniteTransition = rememberInfiniteTransition(label = "audio_pulse")
-    val alphaAnim by infiniteTransition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "audio_pulse_alpha",
-    )
-    val iconAlpha = if (mediaState.isPlaying) alphaAnim else 0.5f
+    val pulseAlpha =
+        if (hasMedia && mediaState.isPlaying) {
+            rememberInfiniteTransition(label = "audio_pulse").animateFloat(
+                initialValue = 0.4f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(800, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "audio_pulse_alpha",
+            )
+        } else {
+            null
+        }
 
     // Optimistic play/pause state so the UI responds immediately.
     var localIsPlaying by remember(mediaState.controller, mediaState.isPlaying) {
@@ -370,8 +374,10 @@ private fun IosMusicPlayerContent(
                     Icon(
                         imageVector = deviceIcon,
                         contentDescription = "Audio Output",
-                        tint = if (hasMedia) Color.White.copy(alpha = iconAlpha) else onVariant,
-                        modifier = Modifier.size(14.dp),
+                        tint = if (hasMedia) Color.White else onVariant,
+                        modifier = Modifier.size(14.dp).graphicsLayer {
+                            alpha = if (hasMedia) pulseAlpha?.value ?: 0.5f else 1f
+                        },
                     )
                 }
             }

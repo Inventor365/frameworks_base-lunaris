@@ -157,6 +157,11 @@ public class RegionSamplingHelper implements View.OnAttachStateChangeListener,
     public void stop() {
         mSamplingEnabled = false;
         updateSamplingListener();
+        if (mWaitingOnDraw || mHandler.hasCallbacks(mRemoveDrawRunnable)) {
+            mWaitingOnDraw = false;
+            mHandler.removeCallbacks(mRemoveDrawRunnable);
+            mSampledView.getViewTreeObserver().removeOnDrawListener(mUpdateOnDraw);
+        }
     }
 
     public void stopAndDestroy() {

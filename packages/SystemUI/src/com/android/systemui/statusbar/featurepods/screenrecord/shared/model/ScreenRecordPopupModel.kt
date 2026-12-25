@@ -16,12 +16,25 @@
 
 package com.android.systemui.statusbar.featurepods.screenrecord.shared.model
 
+import com.android.systemui.screenrecord.ScreenRecordCameraFrame
+import kotlinx.coroutines.flow.StateFlow
+
 /** Popup content for the status bar screen recording island. */
 sealed interface ScreenRecordPopupModel {
     data class Starting(val secondsUntilStarted: Long) : ScreenRecordPopupModel
 
     data class Recording(
         val startElapsedRealtimeMs: Long,
+        val pausedDurationMs: Long?,
+        val togglePaused: (() -> Unit)?,
         val stopRecording: () -> Unit,
-    ) : ScreenRecordPopupModel
+        val isAudioMuted: Boolean?,
+        val toggleAudioMuted: () -> Unit,
+        val isCameraOn: Boolean?,
+        val toggleCamera: () -> Unit,
+        val cameraFrames: StateFlow<ScreenRecordCameraFrame?>,
+    ) : ScreenRecordPopupModel {
+        val isPaused: Boolean
+            get() = pausedDurationMs != null
+    }
 }

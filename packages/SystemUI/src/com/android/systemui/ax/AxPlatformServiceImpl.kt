@@ -103,6 +103,7 @@ class AxPlatformServiceImpl @Inject constructor(
             val allowed = packages?.any {
                 it.startsWith("com.android.axion.") ||
                     it == "com.android.systemui" ||
+                    it == "com.android.launcher3" ||
                     it == "io.chaldeaprjkt.gamespace"
             } == true
             if (!allowed) {

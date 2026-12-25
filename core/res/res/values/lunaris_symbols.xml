@@ -140,4 +140,10 @@
 
     <!-- Pulse brightness -->
     <java-symbol type="integer" name="config_screenBrightnessPulse" />
+
+    <!-- Link Cleaner -->
+    <java-symbol type="id" name="copy_clean" />
+    <java-symbol type="string" name="copy_clean" />
+    <java-symbol type="string" name="link_cleaner_cleaning" />
+    <java-symbol type="string" name="link_cleaner_open_failed" />
 </resources>

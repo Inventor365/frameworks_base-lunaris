@@ -110,6 +110,8 @@ constructor(
 
     override fun provideRecordingServiceStrings(): RecordingServiceStrings = IrsStrings(resources)
 
+    override fun supportsPause(): Boolean = false
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(getTag(), "handling action: ${intent?.action}")
         when (intent?.action) {

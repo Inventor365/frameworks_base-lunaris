@@ -108,7 +108,7 @@ constructor(
         ): BackPanelController
     }
 
-    @VisibleForTesting internal var params: EdgePanelParams = EdgePanelParams(resources, context)
+    @VisibleForTesting internal var params: EdgePanelParams = EdgePanelParams(resources)
     @VisibleForTesting internal var currentState: GestureState = GestureState.GONE
     private var previousState: GestureState = GestureState.GONE
     
@@ -272,7 +272,6 @@ constructor(
 
     override fun onViewAttached() {
         updateConfiguration()
-        mView.edgePanelParams = params
         updateArrowDirection(configurationController.isLayoutRtl)
         updateArrowState(GestureState.GONE, force = true)
         updateRestingArrowDimens()
@@ -287,7 +286,7 @@ constructor(
                     return samplingRect
                 }
                 override fun isSamplingEnabled(): Boolean {
-                    return context.displayId == 0
+                    return context.displayId == 0 && !params.isStockStyle
                 }
             },
             samplingExecutor
@@ -409,6 +408,7 @@ constructor(
     }
 
     fun updateSamplingRect() {
+        if (params.isStockStyle) return
         val inset: Int = if (mView.getIsLeftPanel()) {
             leftInset.toInt()
         } else {
@@ -743,6 +743,18 @@ constructor(
 
     override fun setEdgeHapticEnabled(enabled: Boolean) {
         edgeHapticEnabled = enabled
+    }
+
+    override fun setBackGestureStyle(style: Int) {
+        mainHandler.post {
+            if (params.style != style) {
+                params.style = style
+                mView.backGestureStyle = style
+                if (params.isStockStyle) regionSamplingStop()
+                updateConfiguration()
+                if (currentState == GestureState.GONE) updateRestingArrowDimens()
+            }
+        }
     }
 
     private fun setTriggerLongSwipe(enabled: Boolean) {

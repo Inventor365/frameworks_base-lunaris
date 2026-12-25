@@ -347,6 +347,8 @@ public final class PowerManagerService extends SystemService
     private final BinderService mBinderService;
     private final LocalService mLocalService;
     private final NativeWrapper mNativeWrapper;
+    private final NamedPowerBoosts mNamedPowerBoosts;
+    private volatile boolean mSustainedPerformanceMode;
     private final SystemPropertiesWrapper mSystemProperties;
     private final Clock mClock;
     private final Injector mInjector;
@@ -420,6 +422,12 @@ public final class PowerManagerService extends SystemService
 
     // The time we decided to do next long check.
     private long mNotifyLongNextCheck;
+
+    @GuardedBy("mLock")
+    private long mUserActivityTimeoutTime = -1;
+
+    @GuardedBy("mLock")
+    private long mMessageScheduledTime = -1;
 
     // If true, instructs the display controller to wait for the proximity sensor to
     // go negative before turning the screen on.
@@ -732,9 +740,6 @@ public final class PowerManagerService extends SystemService
 
     // True if always on display is enabled
     private boolean mAlwaysOnEnabled;
-
-    // True if always on charging is enabled
-    private boolean mAlwaysOnChargingEnabled;
 
     // True if double tap to wake is enabled
     private boolean mDoubleTapWakeEnabled;
@@ -1279,6 +1284,7 @@ public final class PowerManagerService extends SystemService
         mBinderService = new BinderService(mContext);
         mLocalService = new LocalService();
         mNativeWrapper = injector.createNativeWrapper();
+        mNamedPowerBoosts = new NamedPowerBoosts(BackgroundThread.getHandler());
         mSystemProperties = injector.createSystemPropertiesWrapper();
         mClock = injector.createClock();
         mFeatureFlags = injector.getFlags();
@@ -1432,6 +1438,7 @@ public final class PowerManagerService extends SystemService
     public void onBootPhase(int phase) {
         if (phase == PHASE_SYSTEM_SERVICES_READY) {
             systemReady();
+            mNamedPowerBoosts.systemReady();
 
         } else if (phase == PHASE_THIRD_PARTY_APPS_CAN_START) {
             incrementBootCount();
@@ -1602,9 +1609,6 @@ public final class PowerManagerService extends SystemService
                 Settings.Secure.DOZE_ALWAYS_ON),
                 false, mSettingsObserver, UserHandle.USER_ALL);
         resolver.registerContentObserver(Settings.Secure.getUriFor(
-                Settings.Secure.DOZE_ON_CHARGE),
-                false, mSettingsObserver, UserHandle.USER_ALL);
-        resolver.registerContentObserver(Settings.Secure.getUriFor(
                 Settings.Secure.DOUBLE_TAP_TO_WAKE),
                 false, mSettingsObserver, UserHandle.USER_ALL);
         resolver.registerContentObserver(Settings.Global.getUriFor(
@@ -1746,8 +1750,6 @@ public final class PowerManagerService extends SystemService
                 LineageSettings.Global.WAKE_WHEN_PLUGGED_OR_UNPLUGGED,
                 (mWakeUpWhenPluggedOrUnpluggedConfig ? 1 : 0)) == 1;
         mAlwaysOnEnabled = mAmbientDisplayConfiguration.alwaysOnEnabledSetting(UserHandle.USER_CURRENT);
-        mAlwaysOnChargingEnabled = mAmbientDisplayConfiguration.alwaysOnChargingEnabledSetting(
-                    UserHandle.USER_CURRENT);
 
         if (mSupportsDoubleTapWakeConfig) {
             boolean doubleTapWakeEnabled = Settings.Secure.getIntForUser(resolver,
@@ -2003,9 +2005,9 @@ public final class PowerManagerService extends SystemService
                 mRequestWaitForNegativeProximity = true;
             }
 
+            removeWakeLockLocked(wakeLock, index);
             wakeLock.unlinkToDeath();
             wakeLock.setDisabled(true);
-            removeWakeLockLocked(wakeLock, index);
         }
     }
 
@@ -3030,11 +3032,9 @@ public final class PowerManagerService extends SystemService
             return false;
         }
 
-        // On Always On Display or Always On Charging, SystemUI shows the charging indicator
-        if (getGlobalWakefulnessLocked() == WAKEFULNESS_DOZING) {
-            if (mAlwaysOnEnabled || (mAlwaysOnChargingEnabled && mIsPowered)) {
-                return false;
-            }
+        // On Always On Display, SystemUI shows the charging indicator
+        if (mAlwaysOnEnabled && getGlobalWakefulnessLocked() == WAKEFULNESS_DOZING) {
+            return false;
         }
 
         // Otherwise wake up!
@@ -3286,7 +3286,6 @@ public final class PowerManagerService extends SystemService
                 | DIRTY_WAKEFULNESS | DIRTY_SETTINGS | DIRTY_ATTENTIVE)) == 0) {
             return;
         }
-        mHandler.removeMessages(MSG_USER_ACTIVITY_TIMEOUT);
 
         final long attentiveTimeout = mScreenTimeoutConstants.getAttentiveTimeoutLocked();
         final long defaultSleepTimeout = mScreenTimeoutConstants
@@ -3466,10 +3465,12 @@ public final class PowerManagerService extends SystemService
 
                 hasUserActivitySummary |= groupUserActivitySummary != 0;
 
-                if (nextTimeout == -1) {
-                    nextTimeout = groupNextTimeout;
-                } else if (groupNextTimeout != -1) {
-                    nextTimeout = Math.min(nextTimeout, groupNextTimeout);
+                if (groupUserActivitySummary != 0) {
+                    if (nextTimeout == -1) {
+                        nextTimeout = groupNextTimeout;
+                    } else if (groupNextTimeout != -1) {
+                        nextTimeout = Math.min(nextTimeout, groupNextTimeout);
+                    }
                 }
             }
 
@@ -3489,8 +3490,24 @@ public final class PowerManagerService extends SystemService
             nextTimeout = Math.min(nextTimeout, nextProfileTimeout);
         }
 
-        if (hasUserActivitySummary && nextTimeout >= 0) {
-            scheduleUserInactivityTimeout(nextTimeout);
+        updateUserInactivityTimeoutLocked(hasUserActivitySummary ? nextTimeout : -1);
+    }
+
+    @GuardedBy("mLock")
+    private void updateUserInactivityTimeoutLocked(long nextTimeout) {
+        mUserActivityTimeoutTime = nextTimeout;
+        if (nextTimeout >= 0) {
+            long scheduled = mMessageScheduledTime;
+            if (scheduled == -1 || nextTimeout < scheduled || mWakefulnessChanging) {
+                if (scheduled != -1) {
+                    mHandler.removeMessages(MSG_USER_ACTIVITY_TIMEOUT);
+                }
+                mMessageScheduledTime = nextTimeout;
+                scheduleUserInactivityTimeout(nextTimeout);
+            }
+        } else {
+            mMessageScheduledTime = -1;
+            mHandler.removeMessages(MSG_USER_ACTIVITY_TIMEOUT);
         }
     }
 
@@ -3604,14 +3621,27 @@ public final class PowerManagerService extends SystemService
      * This function must have no other side-effects besides setting the dirty
      * bit and calling update power state.  Wakefulness transitions are handled elsewhere.
      */
-    private void handleUserActivityTimeout() { // runs on handler thread
+    private void handleUserActivityTimeout(Message msg) { // runs on handler thread
         synchronized (mLock) {
             if (DEBUG_SPEW) {
                 Slog.d(TAG, "handleUserActivityTimeout");
             }
 
-            mDirty |= DIRTY_USER_ACTIVITY;
-            updatePowerStateLocked();
+            if (msg.getWhen() != mMessageScheduledTime) {
+                return;
+            }
+
+            if (mUserActivityTimeoutTime == -1) {
+                mMessageScheduledTime = -1;
+            } else if (mClock.uptimeMillis() >= mUserActivityTimeoutTime) {
+                mUserActivityTimeoutTime = -1;
+                mMessageScheduledTime = -1;
+                mDirty |= DIRTY_USER_ACTIVITY;
+                updatePowerStateLocked();
+            } else {
+                mMessageScheduledTime = mUserActivityTimeoutTime;
+                scheduleUserInactivityTimeout(mUserActivityTimeoutTime);
+            }
         }
     }
 
@@ -5033,11 +5063,25 @@ public final class PowerManagerService extends SystemService
         mNativeWrapper.nativeSetPowerBoost(boost, durationMs);
     }
 
+    private boolean isLaunchBoostDisabled() {
+        return mBatterySaverStateMachine != null
+                && mBatterySaverStateMachine.getBatterySaverController().isLaunchBoostDisabled();
+    }
+
+    private void setNamedPowerBoostInternal(String name, int durationMs) {
+        if (mSustainedPerformanceMode || isLaunchBoostDisabled()) {
+            return;
+        }
+        mNamedPowerBoosts.boost(name, durationMs);
+    }
+
     private boolean setPowerModeInternal(int mode, boolean enabled) {
         // Maybe filter the event.
-        if (mode == Mode.LAUNCH && enabled && mBatterySaverStateMachine != null
-                && mBatterySaverStateMachine.getBatterySaverController().isLaunchBoostDisabled()) {
+        if (mode == Mode.LAUNCH && enabled && isLaunchBoostDisabled()) {
             return false;
+        }
+        if (mode == Mode.SUSTAINED_PERFORMANCE) {
+            mSustainedPerformanceMode = enabled;
         }
         return mNativeWrapper.nativeSetPowerMode(mode, enabled);
     }
@@ -5209,6 +5253,7 @@ public final class PowerManagerService extends SystemService
             pw.println("  mProximityPositive=" + mProximityPositive);
             pw.println("  mBootCompleted=" + mBootCompleted);
             pw.println("  mSystemReady=" + mSystemReady);
+            mNamedPowerBoosts.dump(pw);
             synchronized (mEnhancedDischargeTimeLock) {
                 pw.println("  mEnhancedDischargeTimeElapsed=" + mEnhancedDischargeTimeElapsed);
                 pw.println("  mLastEnhancedDischargeTimeUpdatedElapsed="
@@ -5239,6 +5284,20 @@ public final class PowerManagerService extends SystemService
                 pw.print("(none)");
             } else {
                 TimeUtils.formatDuration(mNotifyLongNextCheck, mClock.uptimeMillis(), pw);
+            }
+            pw.println();
+            pw.print("  mUserActivityTimeoutTime=");
+            if (mUserActivityTimeoutTime == -1) {
+                pw.print("(none)");
+            } else {
+                TimeUtils.formatDuration(mUserActivityTimeoutTime, mClock.uptimeMillis(), pw);
+            }
+            pw.println();
+            pw.print("  mMessageScheduledTime=");
+            if (mMessageScheduledTime == -1) {
+                pw.print("(none)");
+            } else {
+                TimeUtils.formatDuration(mMessageScheduledTime, mClock.uptimeMillis(), pw);
             }
             pw.println();
             pw.println("  mRequestWaitForNegativeProximity=" + mRequestWaitForNegativeProximity);
@@ -5913,7 +5972,7 @@ public final class PowerManagerService extends SystemService
         public boolean handleMessage(Message msg) {
             switch (msg.what) {
                 case MSG_USER_ACTIVITY_TIMEOUT:
-                    handleUserActivityTimeout();
+                    handleUserActivityTimeout(msg);
                     break;
                 case MSG_SANDMAN:
                     handleSandman(msg.arg1);
@@ -5991,8 +6050,8 @@ public final class PowerManagerService extends SystemService
 
         @Override
         public void binderDied() {
-            unlinkToDeath();
             PowerManagerService.this.handleWakeLockDeath(this);
+            unlinkToDeath();
         }
 
         @Override
@@ -8079,6 +8138,16 @@ public final class PowerManagerService extends SystemService
         @Override
         public void setPowerBoost(int boost, int durationMs) {
             setPowerBoostInternal(boost, durationMs);
+        }
+
+        @Override
+        public void setNamedPowerBoost(String name, int durationMs) {
+            setNamedPowerBoostInternal(name, durationMs);
+        }
+
+        @Override
+        public void cancelNamedPowerBoost(String name) {
+            mNamedPowerBoosts.cancel(name);
         }
 
         @Override

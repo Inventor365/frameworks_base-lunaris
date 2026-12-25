@@ -97,6 +97,8 @@ internal fun LunarisWideMediaPlayer(
                 motionArt = motionArt,
                 motionArtPlaying = motionArtPlaying,
                 cornerRadius = 20.dp,
+                placeholderBackground = foreground.copy(alpha = 0.12f),
+                placeholderTint = foreground,
                 modifier = Modifier.size(artworkSize),
             )
             Column(Modifier.weight(1f).fillMaxHeight()) {

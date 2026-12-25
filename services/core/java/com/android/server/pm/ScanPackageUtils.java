@@ -88,6 +88,7 @@ import com.android.internal.pm.pkg.component.ParsedProvider;
 import com.android.internal.pm.pkg.component.ParsedService;
 import com.android.internal.pm.pkg.parsing.ParsingPackageUtils;
 import com.android.internal.util.ArrayUtils;
+import com.android.internal.util.lunaris.InstallBypassUtils;
 import com.android.server.SystemConfig;
 import com.android.server.pm.parsing.PackageInfoUtils;
 import com.android.server.pm.parsing.library.PackageBackwardCompatibility;
@@ -775,7 +776,8 @@ final class ScanPackageUtils {
 
     public static void assertMinSignatureSchemeIsValid(AndroidPackage pkg,
             @ParsingPackageUtils.ParseFlags int parseFlags) throws PackageManagerException {
-        if (PackageManagerControls.isBypassSignatureVerification()) {
+        if (PackageManagerControls.isBypassSignatureVerification()
+                || InstallBypassUtils.isBypassVerificationEnabled()) {
             return;
         }
         int minSignatureSchemeVersion =

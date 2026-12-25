@@ -19,6 +19,9 @@ object WidgetContract {
     const val HOST_ID = 1027
     const val CONFIG = "lockscreen_app_widgets"
     const val ENABLED = "lockscreen_app_widgets_enabled"
+    const val BLUR = "lockscreen_app_widgets_blur"
+    const val CLEAR_BACKGROUND = "lockscreen_app_widgets_clear_background"
+    val SETTINGS = listOf(CONFIG, ENABLED, BLUR, CLEAR_BACKGROUND)
     const val AUTHORITY = "com.android.systemui.lockscreenwidgets"
     const val PERMISSION = "android.permission.CUSTOMIZE_SYSTEM_UI"
     const val ACTIVITY = "com.android.systemui.lockscreen.KeyguardWidgetConfigActivity"

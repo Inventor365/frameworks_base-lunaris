@@ -95,6 +95,8 @@ internal fun LunarisAlbumCoverMediaPlayer(
                     artwork = session?.background,
                     motionArt = motionArt,
                     motionArtPlaying = motionArtPlaying,
+                    placeholderBackground = foreground.copy(alpha = 0.12f),
+                    placeholderTint = foreground,
                     modifier = Modifier.align(Alignment.TopStart).size(artworkSize),
                 )
                 AlbumCoverMediaOutput(
@@ -164,6 +166,8 @@ internal fun AlbumCoverArtwork(
     motionArt: File?,
     motionArtPlaying: Boolean,
     cornerRadius: Dp = 8.dp,
+    placeholderBackground: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+    placeholderTint: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     Box(modifier.clip(RoundedCornerShape(cornerRadius))) {
         Crossfade(
@@ -191,15 +195,13 @@ internal fun AlbumCoverArtwork(
                     )
                 null ->
                     Box(
-                        modifier =
-                            Modifier.fillMaxSize()
-                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        modifier = Modifier.fillMaxSize().background(placeholderBackground),
                         contentAlignment = Alignment.Center,
                     ) {
                         MaterialIcon(
                             painter = painterResource(R.drawable.ic_music_note),
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = placeholderTint,
                             modifier = Modifier.fillMaxSize(0.5f),
                         )
                     }

@@ -19,11 +19,19 @@ package com.android.systemui.statusbar.featurepods.popups.ui.compose
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipModel
+import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupContentModel
 
 @Composable
 internal fun rememberChipText(model: PopupChipModel.Shown): String? {
-    val start = model.callStartTimeMs ?: return model.chipText
+    val start = model.callStartTimeMs ?: model.activeRecordingStartTimeMs() ?: return model.chipText
     return rememberCallDurationText(start)
+}
+
+/** Wall-clock start of a running audio recording, shifted past the time it spent paused. */
+private fun PopupChipModel.Shown.activeRecordingStartTimeMs(): Long? {
+    val event = popupContent as? PopupContentModel.SystemEvent ?: return null
+    if (!event.pulse) return null
+    return event.recordingStartTimeMs?.plus(event.recordingPausedDurationMs)
 }
 
 @Composable

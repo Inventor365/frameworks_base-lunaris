@@ -1,0 +1,5 @@
+<resources>
+    <item type="id" name="lockscreen_widget_background_alpha" />
+    <item type="id" name="lockscreen_widget_image_alpha" />
+    <item type="id" name="lockscreen_widget_background_cleared" />
+</resources>

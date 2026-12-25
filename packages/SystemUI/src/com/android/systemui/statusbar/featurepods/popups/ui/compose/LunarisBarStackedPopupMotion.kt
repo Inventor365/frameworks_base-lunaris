@@ -74,7 +74,7 @@ internal fun LunarisBarStackedPopupMotion(
     val view = LocalView.current
     val margin = with(density) { 12.dp.roundToPx() }
     val gap = with(density) { 8.dp.roundToPx() }
-    val shadowPadDp = 12.dp
+    val shadowPadDp = if (settings.isExpandedDepth) LunarisBarDepthExtent else 12.dp
     val shadowPadPx = with(density) { shadowPadDp.roundToPx() }
     val fallback = with(density) { 32.dp.toPx() }
     val slideOffsetPx = with(density) { 26.dp.toPx() }
@@ -112,8 +112,11 @@ internal fun LunarisBarStackedPopupMotion(
             rootSize.width.toFloat(),
             margin.toFloat(),
         )
-    val topPadPx = minOf(shadowPadPx, targetTop.roundToInt().coerceAtLeast(0))
-    val visibleStackHeightPx = (stackHeightPx - topPadPx - shadowPadPx).coerceAtLeast(0)
+    val scrollState = rememberScrollState()
+    val overflows = scrollState.maxValue in 1 until Int.MAX_VALUE
+    val stackInsetPx = if (overflows) margin else shadowPadPx
+    val topPadPx = minOf(stackInsetPx, targetTop.roundToInt().coerceAtLeast(0))
+    val visibleStackHeightPx = (stackHeightPx - topPadPx - stackInsetPx).coerceAtLeast(0)
     val ready = screenOffset != null && rootSize.width > 0 && visibleStackHeightPx > 0
 
     LaunchedEffect(
@@ -211,10 +214,6 @@ internal fun LunarisBarStackedPopupMotion(
             targetTop + visibleStackHeightPx,
         )
     val currentFrame by rememberUpdatedState(stackFrame)
-    val compactShape =
-        remember(settings.expandedShape, settings.cornerRadius) {
-            lunarisBarCompactShape(settings)
-        }
     val leftPadDp = with(density) { targetLeft.coerceAtLeast(0f).toDp() }
     val rightPadDp =
         with(density) {
@@ -248,7 +247,6 @@ internal fun LunarisBarStackedPopupMotion(
                     }
                 },
         content = {
-            val scrollState = rememberScrollState()
             Column(
                 modifier =
                     Modifier.fillMaxWidth()
@@ -311,6 +309,30 @@ internal fun LunarisBarStackedPopupMotion(
                             modifier =
                                 Modifier.fillMaxWidth()
                                     .heightIn(max = itemMaxHeight)
+                                    .lunarisBarDepth(
+                                        radius =
+                                            lunarisBarExpandedRadiusDp(
+                                                settings,
+                                                chip.popupContent,
+                                                chip.chipId,
+                                            ),
+                                        alpha = {
+                                            itemProgress.value * progress.value * alpha.value
+                                        },
+                                    ) {
+                                        val cardFraction =
+                                            (itemProgress.value * progress.value)
+                                                .coerceIn(0f, 1.15f)
+                                        val cardScale = 0.90f + 0.10f * cardFraction
+                                        Rect(
+                                            Offset(
+                                                size.width * (1f - cardScale) / 2f,
+                                                (1f - cardFraction.coerceAtMost(1f)) *
+                                                    -slideOffsetPx,
+                                            ),
+                                            size * cardScale,
+                                        )
+                                    }
                                     .graphicsLayer {
                                         val cardFraction =
                                             (itemProgress.value * progress.value)
@@ -326,10 +348,20 @@ internal fun LunarisBarStackedPopupMotion(
                                         transformOrigin = TransformOrigin(0.5f, 0f)
                                     }
                         ) {
+                            val itemShape =
+                                remember(
+                                    settings.isCustomRadius,
+                                    settings.expandedShape,
+                                    settings.cornerRadius,
+                                    chip.popupContent,
+                                    chip.chipId,
+                                ) {
+                                    lunarisBarExpandedShape(settings, chip.popupContent, chip.chipId)
+                                }
                             LunarisBarContentTheme(chip.popupContent, chip.chipId) {
                                 LunarisBarSurface(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = compactShape,
+                                    shape = itemShape,
                                 ) {
                                     CompositionLocalProvider(
                                         LocalIslandPopupContentOnly provides true,

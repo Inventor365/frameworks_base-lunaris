@@ -71,6 +71,9 @@ import android.util.Log;
 
 import com.android.internal.statusbar.IStatusBarService;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.util.List;
 
 import static android.provider.Settings.Global.ZEN_MODE_IMPORTANT_INTERRUPTIONS;
@@ -242,13 +245,13 @@ public class Utils {
 
         private boolean mSleepModeEnabled;
 
-        private static boolean mWifiState;
-        private static boolean mCellularState;
-        private static boolean mBluetoothState;
-        private static int mRingerState;
-        private static int mZenState;
-
         private static final String TAG = "SleepModeController";
+        private static final String STATE_WIFI = "wifi";
+        private static final String STATE_BLUETOOTH = "bluetooth";
+        private static final String STATE_CELLULAR = "cellular";
+        private static final String STATE_SENSORS = "sensors";
+        private static final String STATE_RINGER = "ringer";
+        private static final String STATE_ZEN = "zen";
         private static final int SLEEP_NOTIFICATION_ID = 727;
         public static final String SLEEP_MODE_TURN_OFF = "android.intent.action.SLEEP_MODE_TURN_OFF";
 
@@ -399,46 +402,65 @@ public class Utils {
             }
         }
 
+        private boolean isToggleEnabled(String key) {
+            return Settings.Secure.getIntForUser(mContext.getContentResolver(), key, 1,
+                    UserHandle.USER_CURRENT) == 1;
+        }
+
         private void enable() {
             if (!ActivityManager.isSystemReady()) return;
 
+            final boolean disableWifi =
+                    isToggleEnabled(Settings.Secure.SLEEP_MODE_WIFI_TOGGLE) && isWifiEnabled();
+            final boolean disableBluetooth =
+                    isToggleEnabled(Settings.Secure.SLEEP_MODE_BLUETOOTH_TOGGLE)
+                    && isBluetoothEnabled();
+            final boolean disableData =
+                    isToggleEnabled(Settings.Secure.SLEEP_MODE_CELLULAR_TOGGLE)
+                    && getTelephonyManager().isDataEnabled();
+            final boolean disableSensors =
+                    isToggleEnabled(Settings.Secure.SLEEP_MODE_SENSORS_TOGGLE) && isSensorEnabled();
+            final int ringerMode = Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                    Settings.Secure.SLEEP_MODE_RINGER_MODE, 0, UserHandle.USER_CURRENT);
+
+            final JSONObject state = new JSONObject();
+            try {
+                state.put(STATE_WIFI, disableWifi);
+                state.put(STATE_BLUETOOTH, disableBluetooth);
+                state.put(STATE_CELLULAR, disableData);
+                state.put(STATE_SENSORS, disableSensors);
+                if (ringerMode != 0) {
+                    state.put(STATE_RINGER, getRingerModeInternal());
+                    state.put(STATE_ZEN, getZenMode());
+                }
+            } catch (JSONException e) {
+                Log.e(TAG, "Unable to save state", e);
+            }
+            Settings.Global.putString(mContext.getContentResolver(),
+                    Settings.Global.SLEEP_MODE_SAVED_STATE, state.toString());
+
             // Disable Wi-Fi
-            final boolean disableWifi = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                    Settings.Secure.SLEEP_MODE_WIFI_TOGGLE, 1, UserHandle.USER_CURRENT) == 1;
             if (disableWifi) {
-                mWifiState = isWifiEnabled();
                 setWifiEnabled(false);
             }
 
             // Disable Bluetooth
-            final boolean disableBluetooth = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                    Settings.Secure.SLEEP_MODE_BLUETOOTH_TOGGLE, 1, UserHandle.USER_CURRENT) == 1;
             if (disableBluetooth) {
-                mBluetoothState = isBluetoothEnabled();
                 setBluetoothEnabled(false);
             }
 
             // Disable Mobile Data
-            final boolean disableData = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                    Settings.Secure.SLEEP_MODE_CELLULAR_TOGGLE, 1, UserHandle.USER_CURRENT) == 1;
             if (disableData) {
-                mCellularState = getTelephonyManager().isDataEnabled();
                 getTelephonyManager().setDataEnabled(false);
             }
 
             // Disable Sensors
-            final boolean disableSensors = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                    Settings.Secure.SLEEP_MODE_SENSORS_TOGGLE, 1, UserHandle.USER_CURRENT) == 1;
             if (disableSensors) {
                 setSensorEnabled(false);
             }
 
             // Set Ringer mode (0: Off, 1: Vibrate, 2:DND: 3:Silent)
-            final int ringerMode = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                    Settings.Secure.SLEEP_MODE_RINGER_MODE, 0, UserHandle.USER_CURRENT);
             if (ringerMode != 0) {
-                mRingerState = getRingerModeInternal();
-                mZenState = getZenMode();
                 if (ringerMode == 1) {
                     setRingerModeInternal(AudioManager.RINGER_MODE_VIBRATE);
                     setZenMode(ZEN_MODE_OFF);
@@ -458,32 +480,36 @@ public class Utils {
         private void disable() {
             if (!ActivityManager.isSystemReady()) return;
 
+            final ContentResolver resolver = mContext.getContentResolver();
+            final String saved = Settings.Global.getString(resolver,
+                    Settings.Global.SLEEP_MODE_SAVED_STATE);
+            JSONObject state = new JSONObject();
+            if (saved != null) {
+                try {
+                    state = new JSONObject(saved);
+                } catch (JSONException e) {
+                    Log.e(TAG, "Unable to read saved state", e);
+                }
+            }
+
             // Enable Wi-Fi
-            final boolean disableWifi = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                    Settings.Secure.SLEEP_MODE_WIFI_TOGGLE, 1, UserHandle.USER_CURRENT) == 1;
-            if (disableWifi && mWifiState != isWifiEnabled()) {
-                setWifiEnabled(mWifiState);
+            if (state.optBoolean(STATE_WIFI) && !isWifiEnabled()) {
+                setWifiEnabled(true);
             }
 
             // Enable Bluetooth
-            final boolean disableBluetooth = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                    Settings.Secure.SLEEP_MODE_BLUETOOTH_TOGGLE, 1, UserHandle.USER_CURRENT) == 1;
-            if (disableBluetooth && mBluetoothState != isBluetoothEnabled()) {
-                setBluetoothEnabled(mBluetoothState);
+            if (state.optBoolean(STATE_BLUETOOTH) && !isBluetoothEnabled()) {
+                setBluetoothEnabled(true);
             }
 
             // Enable Mobile Data
-            final boolean disableData = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                    Settings.Secure.SLEEP_MODE_CELLULAR_TOGGLE, 1, UserHandle.USER_CURRENT) == 1;
-            if (disableData && mCellularState != getTelephonyManager().isDataEnabled()) {
-                getTelephonyManager().setDataEnabled(mCellularState);
+            if (state.optBoolean(STATE_CELLULAR) && !getTelephonyManager().isDataEnabled()) {
+                getTelephonyManager().setDataEnabled(true);
             }
 
             // Enable Sensors
-            final boolean disableSensors = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                    Settings.Secure.SLEEP_MODE_SENSORS_TOGGLE, 1, UserHandle.USER_CURRENT) == 1;
-
-            if (disableSensors) {
+            if (state.optBoolean(STATE_SENSORS,
+                    isToggleEnabled(Settings.Secure.SLEEP_MODE_SENSORS_TOGGLE))) {
                 setSensorEnabled(true);
                 mHandler.postDelayed(new Runnable() {
                     @Override
@@ -496,13 +522,15 @@ public class Utils {
             }
 
             // Set Ringer mode (0: Off, 1: Vibrate, 2:DND: 3:Silent)
-            final int ringerMode = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                    Settings.Secure.SLEEP_MODE_RINGER_MODE, 0, UserHandle.USER_CURRENT);
-            if (ringerMode != 0 && (mRingerState != getRingerModeInternal() ||
-                    mZenState != getZenMode())) {
-                setRingerModeInternal(mRingerState);
-                setZenMode(mZenState);
+            final int ringerState = state.optInt(STATE_RINGER, -1);
+            final int zenState = state.optInt(STATE_ZEN, -1);
+            if (ringerState != -1 && zenState != -1 && (ringerState != getRingerModeInternal()
+                    || zenState != getZenMode())) {
+                setRingerModeInternal(ringerState);
+                setZenMode(zenState);
             }
+
+            Settings.Global.putString(resolver, Settings.Global.SLEEP_MODE_SAVED_STATE, null);
 
             showToast(mResources.getString(R.string.sleep_mode_disabled_toast), Toast.LENGTH_LONG);
             mNotificationManager.cancel(SLEEP_NOTIFICATION_ID);

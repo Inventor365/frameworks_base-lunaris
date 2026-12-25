@@ -19,10 +19,7 @@ import static com.android.systemui.Flags.physicalNotificationMovement;
 import static com.android.systemui.statusbar.phone.HeadsUpAppearanceController.CONTENT_FADE_DELAY;
 import static com.android.systemui.statusbar.phone.HeadsUpAppearanceController.CONTENT_FADE_DURATION;
 
-import android.content.BroadcastReceiver;
 import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.database.ContentObserver;
 import android.graphics.Canvas;
@@ -30,6 +27,8 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.drawable.Icon;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.UserHandle;
 import android.provider.Settings;
 import android.util.AttributeSet;
@@ -67,49 +66,6 @@ public class NotificationIconContainer extends ViewGroup {
     private static final String TAG = "NotificationIconContainer";
     private static final boolean DEBUG = false;
     private static final boolean DEBUG_OVERFLOW = false;
-
-    // STATUSBAR_COLORED_ICONS is read for every icon on every shelf/icon state pass. Reads for
-    // USER_CURRENT skip Settings' local cache, so each one was a binder call into
-    // system_server from the UI thread (~400/s while the shade animates). Cache it here and
-    // drop the cached value when the setting changes or the user switches.
-    private static volatile int sColoredIcons = -1;
-    private static boolean sColoredIconsListening;
-
-    private static boolean coloredIconsEnabled(Context context) {
-        int value = sColoredIcons;
-        if (value < 0) {
-            listenForColoredIconsChanges(context);
-            value = Settings.System.getIntForUser(context.getContentResolver(),
-                    Settings.System.STATUSBAR_COLORED_ICONS, 0, UserHandle.USER_CURRENT) == 1
-                    ? 1 : 0;
-            sColoredIcons = value;
-        }
-        return value == 1;
-    }
-
-    private static synchronized void listenForColoredIconsChanges(Context context) {
-        if (sColoredIconsListening) return;
-        sColoredIconsListening = true;
-        final Context appContext = context.getApplicationContext() != null
-                ? context.getApplicationContext() : context;
-        appContext.getContentResolver().registerContentObserver(
-                Settings.System.getUriFor(Settings.System.STATUSBAR_COLORED_ICONS),
-                false /* notifyForDescendants */,
-                new ContentObserver(null) {
-                    @Override
-                    public void onChange(boolean selfChange) {
-                        sColoredIcons = -1;
-                    }
-                },
-                UserHandle.USER_ALL);
-        appContext.registerReceiver(new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context c, Intent intent) {
-                sColoredIcons = -1;
-            }
-        }, new IntentFilter(Intent.ACTION_USER_SWITCHED), Context.RECEIVER_NOT_EXPORTED);
-    }
-
     private static final int CANNED_ANIMATION_DURATION = 100;
     private static final AnimationProperties DOT_ANIMATION_PROPERTIES = new AnimationProperties() {
         private final AnimationFilter mAnimationFilter = new AnimationFilter().animateX();
@@ -218,6 +174,14 @@ public class NotificationIconContainer extends ViewGroup {
     private int mThemedTextColorPrimaryInverse;
     @Nullable private Runnable mIsolatedIconAnimationEndRunnable;
     private boolean mUseIncreasedIconScale;
+    private boolean mColoredIconsEnabled;
+    private final ContentObserver mColoredIconsObserver =
+            new ContentObserver(new Handler(Looper.getMainLooper())) {
+                @Override
+                public void onChange(boolean selfChange) {
+                    updateColoredIconsEnabled();
+                }
+            };
 
     public NotificationIconContainer(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -270,6 +234,29 @@ public class NotificationIconContainer extends ViewGroup {
             paint.setColor(Color.RED);
             canvas.drawLine(mVisualOverflowStart, 0, mVisualOverflowStart, height, paint);
         }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        getContext().getContentResolver().registerContentObserver(
+                Settings.System.getUriFor(Settings.System.STATUSBAR_COLORED_ICONS),
+                false, mColoredIconsObserver, UserHandle.USER_ALL);
+        updateColoredIconsEnabled();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        getContext().getContentResolver().unregisterContentObserver(mColoredIconsObserver);
+        super.onDetachedFromWindow();
+    }
+
+    private void updateColoredIconsEnabled() {
+        boolean enabled = Settings.System.getIntForUser(getContext().getContentResolver(),
+                Settings.System.STATUSBAR_COLORED_ICONS, 0, UserHandle.USER_CURRENT) == 1;
+        if (mColoredIconsEnabled == enabled) return;
+        mColoredIconsEnabled = enabled;
+        requestLayout();
     }
 
     @Override
@@ -373,6 +360,9 @@ public class NotificationIconContainer extends ViewGroup {
     @Override
     public void onViewAdded(View child) {
         super.onViewAdded(child);
+        if (!mChangingViewPositions && child instanceof StatusBarIconView) {
+            updateColoredIconsEnabled();
+        }
         boolean isReplacingIcon = isReplacingIcon(child);
         if (!mChangingViewPositions) {
             IconState v = new IconState(child);
@@ -964,8 +954,7 @@ public class NotificationIconContainer extends ViewGroup {
                     }
                 }
                 icon.setVisibleState(visibleState, animationsAllowed);
-                boolean newIconStyle = coloredIconsEnabled(getContext());
-                if (icon.getStatusBarIcon().pkg.contains("systemui") || !newIconStyle) {
+                if (icon.getStatusBarIcon().pkg.contains("systemui") || !mColoredIconsEnabled) {
                     if (mOverrideIconColor) {
                         int overrideIconColor = mUseInverseOverrideIconColor
                                 ? mThemedTextColorPrimaryInverse : mThemedTextColorPrimary;
@@ -1015,8 +1004,7 @@ public class NotificationIconContainer extends ViewGroup {
             super.initFrom(view);
             if (view instanceof StatusBarIconView) {
                 StatusBarIconView icon = (StatusBarIconView) view;
-                boolean newIconStyle = coloredIconsEnabled(getContext());
-                if (icon.getStatusBarIcon().pkg.contains("systemui") || !newIconStyle) {
+                if (icon.getStatusBarIcon().pkg.contains("systemui") || !mColoredIconsEnabled) {
                     iconColor = ((StatusBarIconView) view).getStaticDrawableColor();
                 } else {
                     iconColor = StatusBarIconView.NO_COLOR;

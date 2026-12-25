@@ -21,6 +21,8 @@ import android.app.GameModeInfo;
 import android.app.GameState;
 import android.app.IGameModeListener;
 import android.app.IGameStateListener;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 
 /**
  * @hide
@@ -54,4 +56,7 @@ interface IGameManagerService {
     void removeGameStateListener(IGameStateListener gameStateListener);
     @EnforcePermission("MANAGE_GAME_MODE")
     void toggleGameDefaultFrameRate(boolean isEnabled);
+    String installGameDriver(String name, in ParcelFileDescriptor source);
+    void removeGameDriver(String driverId);
+    Bundle getGameDrivers();
 }

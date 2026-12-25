@@ -232,10 +232,25 @@ public abstract class KeyguardPinBasedInputView extends KeyguardAbsKeyInputView 
                 com.android.internal.R.string.keyguard_accessibility_pin_unlock);
     }
 
+    protected void resetButtonJelly() {
+        for (NumPadKey key : mButtons) {
+            if (key != null) {
+                key.resetJelly();
+            }
+        }
+        if (mDeleteButton != null) {
+            mDeleteButton.resetJelly();
+        }
+        if (mOkButton != null) {
+            mOkButton.resetJelly();
+        }
+    }
+
     /**
      * Begins an error animation for this view.
      **/
     public void startErrorAnimation() {
+        resetButtonJelly();
         AnimatorSet animatorSet = new AnimatorSet();
         List<Animator> animators = new ArrayList();
         List<View> buttons = new ArrayList<>();

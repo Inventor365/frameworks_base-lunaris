@@ -123,9 +123,9 @@ public class SleepModeService extends SystemService {
         @Override
         public void onAlarm() {
             Slog.v(TAG, "onAlarm");
-            mHandler.post(() -> setAutoSleepModeActive(mIsNextActivate));
+            setAutoSleepModeActive(mIsNextActivate);
             if (mMode == MODE_TIME || mMode >= MODE_MIXED_SUNSET)
-                mHandler.post(() -> maybeActivateTime(false));
+                maybeActivateTime(false);
             else
                 maybeActivateNight(false);
         }
@@ -203,7 +203,11 @@ public class SleepModeService extends SystemService {
             mTwilightManager = getLocalService(TwilightManager.class);
         } else if (phase == SystemService.PHASE_BOOT_COMPLETED) {
             Slog.v(TAG, "onBootPhase PHASE_BOOT_COMPLETED");
-            mHandler.post(() -> initState());
+            mHandler.post(() -> {
+                mActive = Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                        Settings.Secure.SLEEP_MODE_AUTO_ACTIVE, 0, UserHandle.USER_CURRENT) == 1;
+                initState();
+            });
         }
     }
 
@@ -334,8 +338,9 @@ public class SleepModeService extends SystemService {
             return;
         }
         mIsNextActivate = !mTwilightState.isNight();
-        mAlarm.set(mIsNextActivate ? mTwilightState.sunsetTimeMillis()
-                : mTwilightState.sunriseTimeMillis());
+        final long next = mIsNextActivate ? mTwilightState.sunsetTimeMillis()
+                : mTwilightState.sunriseTimeMillis();
+        if (next > System.currentTimeMillis()) mAlarm.set(next);
         if (setActive) mHandler.post(() -> setAutoSleepModeActive(!mIsNextActivate));
     }
 
@@ -415,6 +420,8 @@ public class SleepModeService extends SystemService {
         if (mActive == active) return;
         mActive = active;
         Slog.v(TAG, "setAutoSleepModeActive: active=" + active);
+        Settings.Secure.putIntForUser(mContext.getContentResolver(),
+                Settings.Secure.SLEEP_MODE_AUTO_ACTIVE, active ? 1 : 0, UserHandle.USER_CURRENT);
         Settings.Secure.putIntForUser(mContext.getContentResolver(),
                 Settings.Secure.SLEEP_MODE_ENABLED, active ? 1 : 0, UserHandle.USER_CURRENT);
     }

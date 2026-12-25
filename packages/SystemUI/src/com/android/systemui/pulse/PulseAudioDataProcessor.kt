@@ -24,6 +24,7 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.util.Log
 import java.lang.ref.WeakReference
@@ -33,6 +34,7 @@ class PulseAudioDataProcessor(private val context: Context) {
     companion object {
         private const val TAG = "PulseAudioProcessor"
         private const val INVALID_SESSION = Int.MIN_VALUE
+        private const val CAPTURE_INTERVAL_MS = 100L
     }
 
    enum class CaptureMode(val value: Int) {
@@ -50,22 +52,23 @@ class PulseAudioDataProcessor(private val context: Context) {
         set(value) {
             if (field == value) return
             field = value
-            if (isProcessing) {
-                val session = attachedSessionId
-                releaseVisualizer()
-                attachedSessionId = INVALID_SESSION
-                if (!attachVisualizer(session) && session != 0) {
-                    attachVisualizer(0)
-                }
-            }
+            pulseData.reset()
         }
 
+    private val visualizerLock = Any()
     private var visualizer: Visualizer? = null
+    private var captureBuffer: ByteArray? = null
     private var dataListener: WeakReference<DataListener>? = null
     private val handler = Handler(Looper.getMainLooper())
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
 
     @Volatile
     private var isProcessing = false
+    @Volatile
+    private var pollTask: PollTask? = null
+    private val isPolling: Boolean
+        get() = pollTask != null
     private var attachedSessionId: Int = INVALID_SESSION
 
     private val pulseData = PulseFFTData()
@@ -76,6 +79,50 @@ class PulseAudioDataProcessor(private val context: Context) {
     private var audioManager: AudioManager? = null
     private var playbackCallback: AudioManager.AudioPlaybackCallback? = null
 
+    private inner class PollTask(private val pollHandler: Handler) : Runnable {
+        override fun run() {
+            if (pollTask !== this) return
+            val mode = captureMode
+            var status = Visualizer.ERROR
+            var captured: ByteArray? = null
+            synchronized(visualizerLock) {
+                val v = visualizer
+                val buf = captureBuffer
+                if (v != null && buf != null && pollTask === this) {
+                    status = try {
+                        when (mode) {
+                            CaptureMode.FFT -> v.getFft(buf)
+                            CaptureMode.WAVEFORM -> v.getWaveForm(buf)
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "capture failed mode=$mode", e)
+                        Visualizer.ERROR
+                    }
+                    if (status == Visualizer.SUCCESS) {
+                        captured = buf.copyOf()
+                    }
+                }
+            }
+            if (status == Visualizer.ERROR_DEAD_OBJECT) {
+                handler.post {
+                    if (pollTask !== this) return@post
+                    pollTask = null
+                    if (isProcessing) {
+                        reattachVisualizer()
+                    }
+                }
+                return
+            }
+            captured?.let { bytes ->
+                updateThrottle()
+                processCapturedData(mode, bytes)
+            }
+            if (pollTask === this) {
+                pollHandler.postDelayed(this, CAPTURE_INTERVAL_MS.coerceAtLeast(updateThrottle))
+            }
+        }
+    }
+
     interface DataListener {
         fun onDataUpdate(data: PulseData)
     }
@@ -85,33 +132,42 @@ class PulseAudioDataProcessor(private val context: Context) {
     }
 
     fun startCapture() {
-        if (isProcessing) return
+        if (isProcessing && isPolling) return
 
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         registerPlaybackCallback()
 
         val session = preferredAudioSessionId()
-        if (!attachVisualizer(session) && session != 0) {
-            attachVisualizer(0)
+        if (!hasVisualizer()) {
+            attachWithFallback(session)
+        } else if (session > 0 && session != attachedSessionId) {
+            releaseVisualizer()
+            attachWithFallback(session)
         }
 
-        if (visualizer != null) {
+        if (hasVisualizer()) {
             isProcessing = true
+            startPolling()
         } else {
+            isProcessing = false
             unregisterPlaybackCallback()
         }
     }
 
-    fun stopCapture() {
-        unregisterPlaybackCallback()
-
-        if (!isProcessing && visualizer == null) {
-            attachedSessionId = INVALID_SESSION
+    fun pauseCapture() {
+        if (attachedSessionId == 0) {
+            stopCapture()
             return
         }
+        stopPolling()
+        isProcessing = false
+        pulseData.reset()
+    }
 
+    fun stopCapture() {
+        stopCaptureThread()
+        unregisterPlaybackCallback()
         releaseVisualizer()
-        attachedSessionId = INVALID_SESSION
         isProcessing = false
         pulseData.reset()
     }
@@ -120,6 +176,49 @@ class PulseAudioDataProcessor(private val context: Context) {
         stopCapture()
         dataListener?.clear()
         dataListener = null
+    }
+
+    private fun startPolling() {
+        if (isPolling) return
+        val pollHandler = captureHandler ?: run {
+            val thread = HandlerThread("PulseCaptureThread").apply { start() }
+            captureThread = thread
+            Handler(thread.looper).also { captureHandler = it }
+        }
+        val task = PollTask(pollHandler)
+        pollTask = task
+        pollHandler.post(task)
+    }
+
+    private fun stopPolling() {
+        val task = pollTask ?: return
+        pollTask = null
+        captureHandler?.removeCallbacks(task)
+    }
+
+    private fun stopCaptureThread() {
+        stopPolling()
+        captureHandler = null
+        captureThread?.quitSafely()
+        captureThread = null
+    }
+
+    private fun hasVisualizer(): Boolean = synchronized(visualizerLock) { visualizer != null }
+
+    private fun attachWithFallback(sessionId: Int) {
+        if (!attachVisualizer(sessionId) && sessionId != 0) {
+            attachVisualizer(0)
+        }
+    }
+
+    private fun reattachVisualizer() {
+        releaseVisualizer()
+        attachWithFallback(preferredAudioSessionId())
+        if (hasVisualizer()) {
+            startPolling()
+        } else {
+            isProcessing = false
+        }
     }
 
     private fun registerPlaybackCallback() {
@@ -158,31 +257,32 @@ class PulseAudioDataProcessor(private val context: Context) {
     private fun maybeRetargetVisualizer(configs: MutableList<AudioPlaybackConfiguration>) {
         if (!isProcessing) return
         val want = pickSessionIdFromConfigs(configs)
+        if (want <= 0 && attachedSessionId > 0) return
         val target = if (want > 0) want else 0
         if (target == attachedSessionId) return
 
         releaseVisualizer()
-        attachedSessionId = INVALID_SESSION
-
-        if (!attachVisualizer(target) && target != 0) {
-            attachVisualizer(0)
-        }
-        if (visualizer == null) {
+        attachWithFallback(target)
+        if (!hasVisualizer()) {
+            stopPolling()
             isProcessing = false
         }
     }
 
     private fun releaseVisualizer() {
-        try {
-            visualizer?.apply {
-                enabled = false
-                setDataCaptureListener(null, 0, false, false)
-                release()
+        synchronized(visualizerLock) {
+            try {
+                visualizer?.apply {
+                    enabled = false
+                    release()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "release visualizer", e)
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "release visualizer", e)
+            visualizer = null
+            captureBuffer = null
         }
-        visualizer = null
+        attachedSessionId = INVALID_SESSION
     }
 
     private fun preferredAudioSessionId(): Int {
@@ -282,46 +382,19 @@ class PulseAudioDataProcessor(private val context: Context) {
     private fun attachVisualizer(sessionId: Int): Boolean {
         var pendingVisualizer: Visualizer? = null
         return try {
-            val wantWaveform = captureMode == CaptureMode.WAVEFORM
-            val wantFft = captureMode == CaptureMode.FFT
-
+            val size = Visualizer.getCaptureSizeRange()[1]
             val v = Visualizer(sessionId)
             pendingVisualizer = v
             v.apply {
                 // Starts enabled if another client already captures this session.
                 if (enabled) enabled = false
-                captureSize = Visualizer.getCaptureSizeRange()[1]
-                setDataCaptureListener(
-                    object : Visualizer.OnDataCaptureListener {
-                        override fun onWaveFormDataCapture(
-                            visualizer: Visualizer?,
-                            waveform: ByteArray?,
-                            samplingRate: Int
-                        ) {
-                            if (waveform != null && waveform.isNotEmpty()) {
-                                updateThrottle()
-                                processWaveformData(waveform)
-                            }
-                        }
-
-                        override fun onFftDataCapture(
-                            visualizer: Visualizer?,
-                            fft: ByteArray?,
-                            samplingRate: Int
-                        ) {
-                            if (fft != null && fft.isNotEmpty()) {
-                                updateThrottle()
-                                processFFTData(fft)
-                            }
-                        }
-                    },
-                    Visualizer.getMaxCaptureRate() / 2,
-                    wantWaveform,
-                    wantFft
-                )
+                captureSize = size
                 enabled = true
             }
-            visualizer = v
+            synchronized(visualizerLock) {
+                visualizer = v
+                captureBuffer = ByteArray(size)
+            }
             attachedSessionId = sessionId
             true
         } catch (e: Exception) {
@@ -335,26 +408,18 @@ class PulseAudioDataProcessor(private val context: Context) {
         }
     }
 
-    private fun processFFTData(fftBytes: ByteArray) {
+    private fun processCapturedData(mode: CaptureMode, bytes: ByteArray) {
         val currentTime = System.currentTimeMillis()
         if (currentTime - lastUpdateTime < updateThrottle) {
             return
         }
         lastUpdateTime = currentTime
-        pulseData.updateFFTData(fftBytes)
         handler.post {
-            dataListener?.get()?.onDataUpdate(pulseData)
-        }
-    }
-
-    private fun processWaveformData(waveformBytes: ByteArray) {
-        val currentTime = System.currentTimeMillis()
-        if (currentTime - lastUpdateTime < updateThrottle) {
-            return
-        }
-        lastUpdateTime = currentTime
-        pulseData.updateWaveformData(waveformBytes)
-        handler.post {
+            if (!isProcessing || captureMode != mode) return@post
+            when (mode) {
+                CaptureMode.FFT -> pulseData.updateFFTData(bytes)
+                CaptureMode.WAVEFORM -> pulseData.updateWaveformData(bytes)
+            }
             dataListener?.get()?.onDataUpdate(pulseData)
         }
     }

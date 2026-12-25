@@ -16,6 +16,10 @@
 
 package com.android.systemui.screenrecord;
 
+import static com.android.systemui.screenrecord.ScreenRecordUxController.EXTRA_AUDIO_MUTED;
+import static com.android.systemui.screenrecord.ScreenRecordUxController.EXTRA_CAMERA_ON;
+import static com.android.systemui.screenrecord.ScreenRecordUxController.EXTRA_CONTROLS;
+import static com.android.systemui.screenrecord.ScreenRecordUxController.EXTRA_PAUSED;
 import static com.android.systemui.screenrecord.ScreenRecordUxController.EXTRA_STATE;
 import static com.android.systemui.screenrecord.ScreenRecordUxController.INTENT_UPDATE_STATE;
 
@@ -28,6 +32,7 @@ import android.content.IntentFilter;
 import android.media.projection.StopReason;
 import android.os.CountDownTimer;
 import android.os.Process;
+import android.os.SystemClock;
 import android.os.UserHandle;
 
 import androidx.annotation.NonNull;
@@ -40,6 +45,8 @@ import com.android.systemui.mediaprojection.MediaProjectionMetricsLogger;
 import com.android.systemui.mediaprojection.SessionCreationSource;
 import com.android.systemui.mediaprojection.devicepolicy.ScreenCaptureDevicePolicyResolver;
 import com.android.systemui.mediaprojection.devicepolicy.ScreenCaptureDisabledDialogDelegate;
+import com.android.systemui.screenrecord.data.model.ScreenRecordControlState;
+import com.android.systemui.screenrecord.data.model.ScreenRecordPauseState;
 import com.android.systemui.settings.UserTracker;
 import com.android.systemui.statusbar.policy.CallbackController;
 
@@ -47,6 +54,7 @@ import dagger.Lazy;
 
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
 /**
  * Helper class to initiate a screen recording
@@ -59,6 +67,10 @@ public class RecordingController
     private boolean mIsRecording;
     private boolean mCallbacksRegistered;
     private Runnable mStop;
+    @Nullable
+    private Consumer<Boolean> mSetPaused;
+    private ScreenRecordPauseState mPauseState = new ScreenRecordPauseState();
+    private ScreenRecordControlState mControlState = new ScreenRecordControlState();
     private @StopReason int mStopReason = StopReason.STOP_UNKNOWN;
     private CountDownTimer mCountDownTimer = null;
     private final Executor mMainExecutor;
@@ -95,7 +107,13 @@ public class RecordingController
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent != null && INTENT_UPDATE_STATE.equals(intent.getAction())) {
-                if (intent.hasExtra(EXTRA_STATE)) {
+                if (intent.hasExtra(EXTRA_PAUSED)) {
+                    updatePaused(intent.getBooleanExtra(EXTRA_PAUSED, false));
+                } else if (intent.hasExtra(EXTRA_CONTROLS)) {
+                    updateControlState(new ScreenRecordControlState(
+                            getOptionalBoolean(intent, EXTRA_AUDIO_MUTED),
+                            getOptionalBoolean(intent, EXTRA_CAMERA_ON)));
+                } else if (intent.hasExtra(EXTRA_STATE)) {
                     boolean state = intent.getBooleanExtra(EXTRA_STATE, false);
                     mRecordingControllerLogger.logIntentStateUpdated(state);
                     updateState(state);
@@ -197,11 +215,13 @@ public class RecordingController
      * @param start    Runnable to start a recording
      * @param stop     Runnable to stop a recording
      */
-    public void startCountdown(long ms, long interval, Runnable start, Runnable stop) {
+    public void startCountdown(long ms, long interval, Runnable start, Runnable stop,
+            @Nullable Consumer<Boolean> setPaused) {
         if (mIsStarting || mIsRecording || isScreenCaptureDisabled()) {
             return;
         }
         mIsStarting = true;
+        setPauseHandler(setPaused);
         mStopReason = StopReason.STOP_UNKNOWN;
         mStop = stop;
         mUserTracker.addCallback(mUserChangedCallback, mMainExecutor);
@@ -257,6 +277,7 @@ public class RecordingController
         mIsStarting = false;
         mCountDownTimer = null;
         mStop = null;
+        setPauseHandler(null);
         unregisterCallbacks();
 
         for (ScreenRecordUxController.StateChangeCallback cb : mListeners) {
@@ -305,6 +326,75 @@ public class RecordingController
         }
     }
 
+    private synchronized void setPauseHandler(@Nullable Consumer<Boolean> setPaused) {
+        mSetPaused = setPaused;
+        mPauseState = new ScreenRecordPauseState(setPaused != null);
+    }
+
+    public synchronized ScreenRecordPauseState getPauseState() {
+        return mPauseState;
+    }
+
+    public void setPaused(boolean paused) {
+        final Consumer<Boolean> handler;
+        synchronized (this) {
+            if (!mIsRecording || mPauseState.isPaused() == paused) {
+                return;
+            }
+            handler = mSetPaused;
+        }
+        if (handler != null) {
+            handler.accept(paused);
+        }
+    }
+
+    public synchronized void updatePaused(boolean paused) {
+        if (!mIsRecording || mPauseState.isPaused() == paused) {
+            return;
+        }
+        mRecordingControllerLogger.logPausedUpdated(paused);
+        long now = SystemClock.elapsedRealtime();
+        mPauseState = paused ? mPauseState.pausedAt(now) : mPauseState.resumedAt(now);
+        for (ScreenRecordUxController.StateChangeCallback cb : mListeners) {
+            cb.onPauseStateChanged();
+        }
+    }
+
+    @Nullable
+    private static Boolean getOptionalBoolean(Intent intent, String extra) {
+        return intent.hasExtra(extra) ? (Boolean) intent.getBooleanExtra(extra, false) : null;
+    }
+
+    public synchronized ScreenRecordControlState getControlState() {
+        return mControlState;
+    }
+
+    public void setAudioMuted(boolean muted) {
+        if (getControlState().isAudioMuted() == null) {
+            return;
+        }
+        Context context = mUserTracker.getUserContext();
+        context.startService(RecordingService.getSetAudioMutedIntent(context, muted));
+    }
+
+    public void setCameraOn(boolean on) {
+        if (getControlState().isCameraOn() == null) {
+            return;
+        }
+        Context context = mUserTracker.getUserContext();
+        context.startService(RecordingService.getSetCameraOnIntent(context, on));
+    }
+
+    public synchronized void updateControlState(ScreenRecordControlState state) {
+        if (!mIsRecording || mControlState.equals(state)) {
+            return;
+        }
+        mControlState = state;
+        for (ScreenRecordUxController.StateChangeCallback cb : mListeners) {
+            cb.onControlStateChanged();
+        }
+    }
+
     /**
      * Update the current status
      */
@@ -318,6 +408,7 @@ public class RecordingController
             mIsStarting = false;
             unregisterCallbacks();
             mStop = null;
+            mSetPaused = null;
         }
         mIsRecording = isRecording;
         for (ScreenRecordUxController.StateChangeCallback cb : mListeners) {
@@ -325,6 +416,14 @@ public class RecordingController
                 cb.onRecordingStart();
             } else {
                 cb.onRecordingEnd();
+            }
+        }
+        if (!isRecording) {
+            mPauseState = new ScreenRecordPauseState();
+            mControlState = new ScreenRecordControlState();
+            for (ScreenRecordUxController.StateChangeCallback cb : mListeners) {
+                cb.onPauseStateChanged();
+                cb.onControlStateChanged();
             }
         }
     }

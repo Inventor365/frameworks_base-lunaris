@@ -50,18 +50,14 @@ internal fun AudioRecordingExpanded(
     val style = islandEventStyleFor(event)
     val isSaved = event.state == RecordingState.SAVED
 
-    var elapsedMs by remember(event.startTimeMs, event.pausedDurationMs) {
-        mutableLongStateOf(
-            (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs).coerceAtLeast(0L)
-        )
+    var elapsedMs by remember(event.startTimeMs, event.pausedDurationMs, event.pausedAtMs) {
+        mutableLongStateOf(event.elapsedMs())
     }
     LaunchedEffect(event.startTimeMs, event.state, event.pausedDurationMs) {
         if (event.state == RecordingState.RECORDING) {
             while (true) {
                 delay(1000)
-                elapsedMs =
-                    (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
-                        .coerceAtLeast(0L)
+                elapsedMs = event.elapsedMs()
             }
         }
     }
@@ -138,18 +134,14 @@ internal fun AudioRecordingExpanded(
 @Composable
 internal fun RowScope.CompactAudioRecordingRow(event: IslandEvent.AudioRecording) {
     val style = islandEventStyleFor(event)
-    var elapsedMs by remember(event.startTimeMs, event.pausedDurationMs) {
-        mutableLongStateOf(
-            (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs).coerceAtLeast(0L)
-        )
+    var elapsedMs by remember(event.startTimeMs, event.pausedDurationMs, event.pausedAtMs) {
+        mutableLongStateOf(event.elapsedMs())
     }
     LaunchedEffect(event.startTimeMs, event.state, event.pausedDurationMs) {
         if (event.state == RecordingState.RECORDING) {
             while (true) {
                 delay(1000)
-                elapsedMs =
-                    (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
-                        .coerceAtLeast(0L)
+                elapsedMs = event.elapsedMs()
             }
         }
     }

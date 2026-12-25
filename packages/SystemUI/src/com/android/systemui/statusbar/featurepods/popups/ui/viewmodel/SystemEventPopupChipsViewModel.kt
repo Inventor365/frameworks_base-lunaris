@@ -5,9 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.UserHandle
-import android.provider.Settings
 import androidx.compose.runtime.getValue
 import com.android.systemui.dagger.qualifiers.Application
+import com.android.systemui.islandevents.data.source.AppTrackingIslandManager
 import com.android.systemui.islandevents.data.source.BiometricIslandManager
 import com.android.systemui.islandevents.data.source.ConnectivityIslandManager
 import com.android.systemui.islandevents.data.source.NotificationIslandManager
@@ -18,12 +18,15 @@ import com.android.systemui.islandevents.model.RecordingState
 import com.android.systemui.lifecycle.ExclusiveActivatable
 import com.android.systemui.lifecycle.Hydrator
 import com.android.systemui.settings.UserTracker
+import com.android.systemui.shade.domain.interactor.ShadeInteractor
 import com.android.systemui.statusbar.NotificationLockscreenUserManager
+import com.android.systemui.statusbar.featurepods.popups.data.repository.DynamicIslandStateRepository
 import com.android.systemui.statusbar.featurepods.popups.shared.DynamicIslandFeatureSettings
 import com.android.systemui.statusbar.featurepods.popups.shared.SystemEventFeature
 import com.android.systemui.statusbar.featurepods.popups.shared.SystemEventFeature.*
 import com.android.systemui.statusbar.featurepods.popups.ui.model.ChargingDetailModel
 import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipModel
+import com.android.systemui.statusbar.policy.domain.interactor.ZenModeInteractor
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import java.util.concurrent.Executor
@@ -34,14 +37,19 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -57,8 +65,10 @@ constructor(
     private val biometricProvider: Provider<BiometricIslandManager>,
     private val notificationsProvider: Provider<NotificationIslandManager>,
     private val smartspaceProvider: Provider<SmartspaceIslandManager>,
-    private val zenModeController: com.android.systemui.statusbar.policy.ZenModeController,
-    private val audioManager: android.media.AudioManager,
+    private val appTrackingProvider: Provider<AppTrackingIslandManager>,
+    private val zenModeInteractor: ZenModeInteractor,
+    private val shadeInteractor: ShadeInteractor,
+    private val dynamicIslandStateRepository: DynamicIslandStateRepository,
     private val mapper: SystemEventPopupMapper,
     private val userTracker: UserTracker,
     private val lockscreenUserManager: NotificationLockscreenUserManager,
@@ -117,6 +127,7 @@ constructor(
         val biometric = biometricProvider.get()
         val notifications = notificationsProvider.get()
         val smartspace = smartspaceProvider.get()
+        val appTracking = appTrackingProvider.get()
 
         val features = SystemEventFeature.values().toList()
         val enabledFeatures =
@@ -142,25 +153,6 @@ constructor(
                     if (enabled) chargingDetails() else flowOf(emptyList())
                 }
 
-        var previousHeadsUp: Int? = null
-        fun updateHeadsUp(suppress: Boolean) {
-            val resolver = context.contentResolver
-            val key = Settings.Global.HEADS_UP_NOTIFICATIONS_ENABLED
-            if (suppress) {
-                if (previousHeadsUp == null) {
-                    previousHeadsUp = Settings.Global.getInt(resolver, key, 1)
-                }
-                Settings.Global.putInt(resolver, key, 0)
-            } else {
-                previousHeadsUp?.let { previous ->
-                    if (Settings.Global.getInt(resolver, key, 1) == 0) {
-                        Settings.Global.putInt(resolver, key, previous)
-                    }
-                }
-                previousHeadsUp = null
-            }
-        }
-
         val expiryJobs = mutableMapOf<String, Job>()
         fun expire(event: IslandEvent, duration: Long, clear: () -> Unit) {
             launch {
@@ -172,11 +164,16 @@ constructor(
                 }
             }
         }
+        val dndEvent = MutableStateFlow<IslandEvent.DoNotDisturb?>(null)
+        fun expireDnd() =
+            expire(IslandEvent.DoNotDisturb, 2_500L) { dndEvent.value = null }
         system.storageNamespace = "_dynamic_island_${userTracker.userId}"
         system.persistWhilePluggedIn = true
         system.onRingerChanged = { event -> expire(event, 2_500L, system::clearRinger) }
         biometric.onBiometricUnlock = { event -> expire(event, 10_000L, biometric::clear) }
         notifications.updateVisibleNotifications = true
+        notifications.detectLiveActivities = true
+        notifications.canAlert = dynamicIslandStateRepository::canAlert
         notifications.acceptNotification = { sbn ->
             sbn.userId == UserHandle.USER_ALL || lockscreenUserManager.isCurrentProfile(sbn.userId)
         }
@@ -185,14 +182,7 @@ constructor(
             val previous = notifications.notificationEvents.value.firstOrNull { it.id == event.id }
             if (
                 NOTIFICATIONS in enabledFeatures.value &&
-                    (previous != null ||
-                        !com.android.systemui.islandevents.domain.NotificationAlertPolicy
-                            .shouldSuppress(
-                                event,
-                                enabled = NOTIFICATIONS in enabledFeatures.value,
-                                zenMode = zenModeController.zen,
-                                ringerMode = audioManager.ringerMode,
-                            ))
+                    NotificationIslandManager.isPresentedAsAlert(event.sbn)
             ) {
                 val update =
                     if (
@@ -214,8 +204,9 @@ constructor(
                 system.ringerEvent,
                 connectivity.bluetoothEvent,
                 connectivity.hotspotEvent,
-            ) { battery, ringer, bluetooth, hotspot ->
-                listOfNotNull(battery, ringer, bluetooth, hotspot)
+                dndEvent,
+            ) { battery, ringer, bluetooth, hotspot, dnd ->
+                listOfNotNull(battery, ringer, bluetooth, hotspot, dnd)
             }
         val statusEvents =
             combine(
@@ -223,8 +214,9 @@ constructor(
                 biometric.biometricEvent,
                 notifications.timerEvent,
                 notifications.audioRecordingEvent,
-            ) { vpn, unlock, timer, recording ->
-                listOfNotNull(vpn, unlock, timer, recording)
+                appTracking.appSwitchEvent,
+            ) { vpn, unlock, timer, recording, recentApps ->
+                listOfNotNull(vpn, unlock, timer, recording, recentApps)
             }
         val notificationEvents =
             combine(
@@ -247,6 +239,27 @@ constructor(
                     }
                 }
             }
+            launch {
+                enabledFeatures
+                    .map { RINGER in it }
+                    .distinctUntilChanged()
+                    .flatMapLatest { enabled ->
+                        if (enabled) {
+                            zenModeInteractor.dndMode
+                                .mapNotNull { it?.isActive }
+                                .distinctUntilChanged()
+                                .drop(1)
+                        } else flowOf(false)
+                    }
+                    .collectLatest { active ->
+                        expiryJobs.remove(IslandEvent.DoNotDisturb.id)?.cancel()
+                        dndEvent.value = if (active) IslandEvent.DoNotDisturb else null
+                        if (active) {
+                            shadeInteractor.anyExpansion.first { it <= 0f }
+                            expireDnd()
+                        }
+                    }
+            }
             launch(start = CoroutineStart.UNDISPATCHED) {
                 combine(
                         connectivityEvents,
@@ -257,10 +270,7 @@ constructor(
                     ) { a, b, c, enabled, details ->
                         (a + b + c)
                             .filter { SystemEventFeature.forEvent(it) in enabled }
-                            .let { events ->
-                                if (events.any { it.behavior.autoShowsIsland }) events.sorted()
-                                else emptyList()
-                            } to details
+                            .sorted() to details
                     }
                     .collect { (events, details) ->
                         val notificationCounts =
@@ -274,6 +284,13 @@ constructor(
                                         event,
                                         connectivity::disconnectBluetooth,
                                         system::setRingerMode,
+                                        {
+                                            zenModeInteractor.dndMode.value?.let(
+                                                zenModeInteractor::deactivateMode
+                                            )
+                                        },
+                                        appTracking::switchToApp,
+                                        appTracking::killApp,
                                         notificationCount =
                                             if (event is IslandEvent.Notification) {
                                                 notificationCounts.getValue(
@@ -317,10 +334,16 @@ constructor(
                                                     )
                                             },
                                             onPopupShown = {
-                                                if (event is IslandEvent.Notification)
+                                                if (
+                                                    event is IslandEvent.Notification ||
+                                                        event is IslandEvent.DoNotDisturb
+                                                )
                                                     launch { expiryJobs.remove(event.id)?.cancel() }
                                             },
-                                            onPopupHidden = { expireNotification() },
+                                            onPopupHidden = {
+                                                if (event is IslandEvent.DoNotDisturb) expireDnd()
+                                                else expireNotification()
+                                            },
                                         )
                                     }
                             }
@@ -329,7 +352,6 @@ constructor(
             }
             launch {
                 enabledFeatures.collect { enabled ->
-                    updateHeadsUp(NOTIFICATIONS in enabled)
                     if (BATTERY in enabled) system.startCharging() else system.stopCharging()
                     if (RINGER in enabled) system.startRinger() else system.stopRinger()
                     if (BLUETOOTH in enabled) connectivity.startBluetooth()
@@ -340,6 +362,8 @@ constructor(
                     if (UNLOCK in enabled) biometric.startListening() else biometric.stopListening()
                     if (NOW_PLAYING in enabled) smartspace.startListening()
                     else smartspace.stopListening()
+                    if (RECENT_APPS in enabled) appTracking.startListening()
+                    else appTracking.stopListening()
 
                     val notificationTypes = enabled.mapNotNull { it.notificationType }.toSet()
                     notifications.disabledTypes =
@@ -352,7 +376,6 @@ constructor(
             }
             awaitCancellation()
         } finally {
-            updateHeadsUp(false)
             expiryJobs.values.forEach { it.cancel() }
             system.onChargingStarted = null
             system.onRingerChanged = null
@@ -366,6 +389,7 @@ constructor(
             biometric.stopListening()
             notifications.stopListening()
             smartspace.stopListening()
+            appTracking.stopListening()
         }
     }
 

@@ -30,7 +30,9 @@ class KeyguardWidgetStore(private val context: Context) {
                 resources.getDimensionPixelSize(R.dimen.shade_panel_width)) - 32 * metrics.density).toInt().coerceAtLeast(4)
         }
     val enabled: Boolean
-        get() = Settings.Secure.getInt(resolver, WidgetContract.ENABLED, 0) != 0
+        get() = flag(WidgetContract.ENABLED)
+
+    private fun flag(key: String) = Settings.Secure.getInt(resolver, key, 0) != 0
 
     fun owns(id: Int) = id in host.appWidgetIds
 
@@ -42,8 +44,14 @@ class KeyguardWidgetStore(private val context: Context) {
         return success
     }
 
-    fun setEnabled(enabled: Boolean): Boolean =
-        Settings.Secure.putInt(resolver, WidgetContract.ENABLED, if (enabled) 1 else 0).also {
+    fun setEnabled(enabled: Boolean): Boolean = setFlag(WidgetContract.ENABLED, enabled)
+
+    fun setBlur(enabled: Boolean): Boolean = setFlag(WidgetContract.BLUR, enabled)
+
+    fun setClearBackground(enabled: Boolean): Boolean = setFlag(WidgetContract.CLEAR_BACKGROUND, enabled)
+
+    private fun setFlag(key: String, value: Boolean): Boolean =
+        Settings.Secure.putInt(resolver, key, if (value) 1 else 0).also {
             if (it) resolver.notifyChange(WidgetContract.URI, null)
         }
 
@@ -91,6 +99,8 @@ class KeyguardWidgetStore(private val context: Context) {
     fun snapshot(): Bundle = Bundle().apply {
         putString("config", WidgetEntry.encode(entries))
         putBoolean("enabled", enabled)
+        putBoolean("blur", flag(WidgetContract.BLUR))
+        putBoolean("clearBackground", flag(WidgetContract.CLEAR_BACKGROUND))
         putInt("gridWidth", gridWidth)
         val owned = host.appWidgetIds.toSet()
         entries.forEach { entry ->

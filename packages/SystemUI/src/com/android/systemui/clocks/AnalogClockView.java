@@ -9,11 +9,25 @@ import android.util.AttributeSet;
 import android.view.View;
 
 import java.util.Calendar;
+import java.util.TimeZone;
 
 public class AnalogClockView extends View {
     private Paint mPaint;
     private float centerX, centerY, radius;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private long shownMinute = -1;
+    private final Runnable updateTimeRunnable = new Runnable() {
+        @Override
+        public void run() {
+            long now = System.currentTimeMillis();
+            long minute = (now + TimeZone.getDefault().getOffset(now)) / 60000;
+            if (minute != shownMinute) {
+                shownMinute = minute;
+                invalidate(); // Redraw the view
+            }
+            handler.postDelayed(this, 1000); // Update every second
+        }
+    };
 
     public AnalogClockView(Context context) {
         super(context);
@@ -33,13 +47,13 @@ public class AnalogClockView extends View {
     private void init() {
         mPaint = new Paint();
         mPaint.setAntiAlias(true);  // Smooth edges
-        handler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                invalidate(); // Redraw the view
-                handler.postDelayed(this, 1000); // Update every second
-            }
-        }, 1000);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        handler.removeCallbacks(updateTimeRunnable);
+        handler.post(updateTimeRunnable);
     }
 
     @Override

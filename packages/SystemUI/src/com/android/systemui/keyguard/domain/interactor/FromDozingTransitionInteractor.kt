@@ -147,6 +147,12 @@ constructor(
                     val biometricUnlockState = keyguardInteractor.biometricUnlockState.value
 
                     if (isWakeAndUnlock(biometricUnlockState.mode)) {
+                        if (!SceneContainerFlag.isEnabled) {
+                            startTransitionTo(
+                                KeyguardState.GONE,
+                                ownerReason = "biometric wake and unlock after wakeup started",
+                            )
+                        }
                         return@collect
                     }
 

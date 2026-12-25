@@ -44,6 +44,7 @@ public final class LunarisBarSettings {
     public static final String ALTERNATIVE_FLASHLIGHT =
             "status_bar_dynamic_island_alternative_flashlight";
     public static final int ANIMATION_STYLE_COLOR_OS = 2;
+    public static final int ANIMATION_STYLE_MORPH = 3;
     public static final int MAX_CARDS = 24;
     public static final int WIDGET_HOST_ID = 0x4c424152;
     public static final String WIDGET_PICKER_ACTION =
@@ -101,7 +102,8 @@ public final class LunarisBarSettings {
         defaults.put("status_bar_show_dynamic_island", 0);
         for (String feature : new String[] {"battery", "unlock", "bluetooth", "calls",
                 "notifications", "ongoing_activities", "hotspot", "vpn", "ringer", "timer",
-                "audio_recording", "now_playing", "lyrics", "lockscreen", "disable_in_landscape"}) {
+                "audio_recording", "now_playing", "recent_apps", "weather", "weather_alerts",
+                "calendar", "steps", "lyrics", "lockscreen", "disable_in_landscape"}) {
             defaults.put("status_bar_dynamic_island_" + feature, 0);
         }
         defaults.put("status_bar_dynamic_island_hide_notification_content_on_lockscreen", 1);
@@ -111,7 +113,6 @@ public final class LunarisBarSettings {
         }
         defaults.put("status_bar_dynamic_island_width_scale", 100);
         defaults.put("status_bar_dynamic_island_height_scale", 100);
-        defaults.put("status_bar_dynamic_island_popup_color_mode", 0);
         defaults.put(ALTERNATIVE_ANIMATION, 1);
         defaults.put(ALTERNATIVE_MEDIA, 1);
         defaults.put(ALTERNATIVE_FLASHLIGHT, 1);
@@ -242,9 +243,12 @@ public final class LunarisBarSettings {
     public int getExpandedMode() { return integer("expanded_mode", 1, 0, 1); }
     public boolean isFullWidth() { return integer("expanded_width", 1, 0, 1) == 0; }
     public boolean isStackedCompact() { return enabled("stacked_compact", false); }
-    public int getCornerRadius() { return enabled("custom_radius", true) ? integer("corner_radius", 42, 0, 64) : 32; }
+    public boolean isCapsuleBlur() { return enabled("capsule_blur", false); }
+    public boolean isExpandedDepth() { return enabled("expanded_depth", true); }
+    public boolean isCustomRadius() { return enabled("custom_radius", false); }
+    public int getCornerRadius() { return isCustomRadius() ? integer("corner_radius", 42, 0, 64) : 42; }
     public int getExpandedShape() { return integer("expanded_shape", 1, 0, 2); }
-    public int getAnimationStyle() { return integer("animation_style", 0, 0, ANIMATION_STYLE_COLOR_OS); }
+    public int getAnimationStyle() { return integer("animation_style", 0, 0, ANIMATION_STYLE_MORPH); }
     public float getAnimationSpeed() { return integer("animation_speed", 100, 50, 200) / 100f; }
     public int getBounce() { return integer("animation_bounce", 1, 0, 2); }
     public boolean isReducedMotion() { return enabled("reduce_motion", false); }

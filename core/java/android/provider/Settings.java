@@ -7490,7 +7490,7 @@ public final class Settings {
         /**
          * @hide
          */
-        public static final String UDFPS_ANIM_STYLE = "udfps_anim_style";
+        public static final String UDFPS_ANIM_ENABLED = "udfps_anim_enabled";
 
         /**
          * UDFPS animation size (scale 0-100, where 50 = 100% default size)
@@ -7504,11 +7504,6 @@ public final class Settings {
          */
         public static final String UDFPS_ANIM_OFFSET = "udfps_anim_offset";
         
-        /**
-         * @hide
-         */
-        public static final String UDFPS_ICON = "udfps_icon";
-
         /**
          * @hide
          */
@@ -7753,6 +7748,15 @@ public final class Settings {
          * @hide
          */
         public static final String LS_MEDIA_ART_FILTER = "ls_media_art_filter";
+
+        /** @hide */
+        public static final String LS_MEDIA_ART_MUSIC_CLOCK = "ls_media_art_music_clock";
+
+        /** @hide */
+        public static final String LS_MEDIA_ART_MUSIC_CLOCK_OFFSET = "ls_media_art_music_clock_offset";
+
+        /** @hide */
+        public static final String LS_MEDIA_ART_MUSIC_CLOCK_SIZE = "ls_media_art_music_clock_size";
 
         /**
          * @hide
@@ -8382,12 +8386,83 @@ public final class Settings {
         public static final String HIDE_STATUS_BAR_IN_SCREENSHOT = "hide_status_bar_in_screenshot";
 
         /**
-         * Whether system dialogs and toasts should use background blur.
+         * Whether system dialogs should use background blur.
          *   0 = disabled
          *   1 = enabled (default)
          * @hide
          */
         public static final String DIALOG_BLUR_ENABLED = "dialog_blur_enabled";
+
+        /**
+         * Whether dialogs and toasts should use the bounce enter animation.
+         *   0 = disabled, use the stock animation
+         *   1 = enabled (default)
+         * @hide
+         */
+        public static final String DIALOG_BOUNCE_ANIMATION = "dialog_bounce_animation";
+
+        /**
+         * Whether system toasts should use background blur.
+         *   0 = disabled
+         *   1 = enabled (default)
+         * @hide
+         */
+        public static final String TOAST_BLUR_ENABLED = "toast_blur_enabled";
+
+        /**
+         * Whether the power menu should use background blur.
+         *   0 = disabled
+         *   1 = enabled (default)
+         * @hide
+         */
+        public static final String POWER_MENU_BLUR_ENABLED = "power_menu_blur_enabled";
+
+        /**
+         * Whether to show motion cues, dots on the screen edges that follow vehicle movement.
+         *   0 = disabled (default)
+         *   1 = enabled
+         * @hide
+         */
+        public static final String MOTION_CUES_ENABLED = "motion_cues_enabled";
+
+        /**
+         * Color of the motion cues dots.
+         * @hide
+         */
+        public static final String MOTION_CUES_COLOR = "motion_cues_color";
+
+        /**
+         * Opacity of the motion cues dots in percent, 10 to 100. Default is 80.
+         * @hide
+         */
+        public static final String MOTION_CUES_OPACITY = "motion_cues_opacity";
+
+        /**
+         * Diameter of the motion cues dots in dp, 4 to 24. Default is 10.
+         * @hide
+         */
+        public static final String MOTION_CUES_SIZE = "motion_cues_size";
+
+        /**
+         * Amount of motion cues dots.
+         *   0 = fewer
+         *   1 = normal (default)
+         *   2 = more
+         * @hide
+         */
+        public static final String MOTION_CUES_DENSITY = "motion_cues_density";
+
+        /**
+         * How easily small movements move the motion cues dots, 1 to 10. Default is 5.
+         * @hide
+         */
+        public static final String MOTION_CUES_SENSITIVITY = "motion_cues_sensitivity";
+
+        /**
+         * How far the motion cues dots move in percent, 25 to 300. Default is 100.
+         * @hide
+         */
+        public static final String MOTION_CUES_STRENGTH = "motion_cues_strength";
 
         /**
          * Whether to enable smart 5G mode
@@ -8588,6 +8663,16 @@ public final class Settings {
             PRIVATE_SETTINGS.add(EGG_MODE);
             PRIVATE_SETTINGS.add(SHOW_BATTERY_PERCENT);
             PRIVATE_SETTINGS.add(DIALOG_BLUR_ENABLED);
+            PRIVATE_SETTINGS.add(DIALOG_BOUNCE_ANIMATION);
+            PRIVATE_SETTINGS.add(TOAST_BLUR_ENABLED);
+            PRIVATE_SETTINGS.add(POWER_MENU_BLUR_ENABLED);
+            PRIVATE_SETTINGS.add(MOTION_CUES_ENABLED);
+            PRIVATE_SETTINGS.add(MOTION_CUES_COLOR);
+            PRIVATE_SETTINGS.add(MOTION_CUES_OPACITY);
+            PRIVATE_SETTINGS.add(MOTION_CUES_SIZE);
+            PRIVATE_SETTINGS.add(MOTION_CUES_DENSITY);
+            PRIVATE_SETTINGS.add(MOTION_CUES_SENSITIVITY);
+            PRIVATE_SETTINGS.add(MOTION_CUES_STRENGTH);
             PRIVATE_SETTINGS.add(DISPLAY_COLOR_MODE);
             PRIVATE_SETTINGS.add(DISPLAY_COLOR_MODE_VENDOR_HINT);
             PRIVATE_SETTINGS.add(LOCALE_PREFERENCES);
@@ -12459,6 +12544,10 @@ public final class Settings {
         public static final String DOZE_ALWAYS_ON_WALLPAPER_BLUR_ENABLED =
                 "doze_always_on_wallpaper_blur_enabled";
 
+        /** @hide */
+        public static final String DOZE_WALLPAPER_LIQUID_GLASS_ENABLED =
+                "doze_wallpaper_liquid_glass_enabled";
+
         /**
          * Whether the device should pulse on pick up gesture.
          * @hide
@@ -14540,6 +14629,31 @@ public final class Settings {
         public static final String VOLUME_PANEL_VERTICAL_POSITION = "volume_panel_vertical_position";
 
         /**
+         * Show edge feedback on physical power and volume key presses.
+         * @hide
+         */
+        public static final String BUTTON_BEZEL_ENABLED = "button_bezel_enabled";
+
+        /**
+         * Place power key feedback on the left edge.
+         * @hide
+         */
+        public static final String POWER_BEZEL_ON_LEFT = "power_bezel_on_left";
+
+        /**
+         * Power key feedback position from top (0) to bottom (100).
+         * @hide
+         */
+        public static final String POWER_BEZEL_VERTICAL_POSITION = "power_bezel_vertical_position";
+
+        /** @hide */
+        public static final String VOLUME_BEZEL_VERTICAL_POSITION =
+                "volume_bezel_vertical_position";
+
+        /** @hide */
+        public static final String VOLUME_BEZEL_GAP = "volume_bezel_gap";
+
+        /**
          * Volume dialog haptic feedback
          * @hide
          */
@@ -15352,7 +15466,7 @@ public final class Settings {
         /**
          * @hide
          */
-        public static final String SHOW_BACK_GESTURE_BACKGROUND = "show_back_gesture_background";
+        public static final String BACK_GESTURE_STYLE = "back_gesture_style";
 
         /**
          * Whether or not to vibrate when back gesture is used
@@ -15754,6 +15868,9 @@ public final class Settings {
          */
         public static final String NOTIFICATION_ROW_TRANSPARENCY_LOCKSCREEN = "notification_row_transparency_lockscreen";
 
+        /** @hide */
+        public static final String ESSENTIAL_CONTACT_LIST = "essential_contact_list";
+
         /**
          * Whether to enable Smart Pixels
          * @hide
@@ -15765,6 +15882,45 @@ public final class Settings {
          * @hide
          */
         public static final String SMART_PIXEL_FILTER_PERCENT = "smart_pixel_filter_percent";
+
+        /**
+         * Whether to show the File Dock edge handle
+         * @hide
+         */
+        public static final String FILE_DOCK_ENABLED = "file_dock_enabled";
+
+        /**
+         * Which screen edge the File Dock sits on (0 = right, 1 = left)
+         * @hide
+         */
+        public static final String FILE_DOCK_SIDE = "file_dock_side";
+
+        /** @hide */
+        public static final String FILE_DOCK_AUTO_DIM = "file_dock_auto_dim";
+
+        /** @hide */
+        public static final String FILE_DOCK_AUTO_DIM_TIMEOUT = "file_dock_auto_dim_timeout";
+
+        /** @hide */
+        public static final String FILE_DOCK_AUTO_DIM_OPACITY = "file_dock_auto_dim_opacity";
+
+        /**
+         * Whether selected apps keep playing on the speaker while Bluetooth audio is connected
+         * @hide
+         */
+        public static final String SEPARATE_APP_SOUND_ENABLED = "separate_app_sound_enabled";
+
+        /**
+         * Colon-separated packages that separate app sound keeps on the speaker
+         * @hide
+         */
+        public static final String SEPARATE_APP_SOUND_APPS = "separate_app_sound_apps";
+
+        /**
+         * Whether separate app sound only applies while a game is running
+         * @hide
+         */
+        public static final String SEPARATE_APP_SOUND_GAMES_ONLY = "separate_app_sound_games_only";
 
         /**
          * Whether to use PixelProps spoof for google apps
@@ -16255,6 +16411,9 @@ public final class Settings {
          */
         public static final String SLEEP_MODE_AUTO_TIME = "sleep_mode_auto_time";
 
+        /** @hide */
+        public static final String SLEEP_MODE_AUTO_ACTIVE = "sleep_mode_auto_active";
+
         /**
          * Whether to disable Wi-Fi in Sleep Mode
          * @hide
@@ -16286,6 +16445,55 @@ public final class Settings {
         public static final String SLEEP_MODE_RINGER_MODE = "sleep_mode_ringer_mode";
 
         /**
+         * Whether Copy (clean) is offered when text containing a link is selected.
+         * @hide
+         */
+        @Readable
+        public static final String LINK_CLEANER_ENABLED = "link_cleaner_enabled";
+
+        /**
+         * Whether Link Cleaner removes parameters added by link shorteners and marketing tools.
+         * @hide
+         */
+        @Readable
+        public static final String LINK_CLEANER_SHORTENERS = "link_cleaner_shorteners";
+
+        /**
+         * Whether Link Cleaner removes known tracking parameters.
+         * @hide
+         */
+        @Readable
+        public static final String LINK_CLEANER_TRACKERS = "link_cleaner_trackers";
+
+        /**
+         * Whether Link Cleaner follows redirections to find where a link really leads.
+         * @hide
+         */
+        @Readable
+        public static final String LINK_CLEANER_REDIRECTION = "link_cleaner_redirection";
+
+        /**
+         * Whether Link Cleaner applies its site specific rules.
+         * @hide
+         */
+        @Readable
+        public static final String LINK_CLEANER_BUILTIN_RULES = "link_cleaner_builtin_rules";
+
+        /**
+         * Whether Link Cleaner opens the cleaned link after copying it.
+         * @hide
+         */
+        @Readable
+        public static final String LINK_CLEANER_OPEN_IN_BROWSER = "link_cleaner_open_in_browser";
+
+        /**
+         * Whether the clipboard overlay offers to clean the links of copied text.
+         * @hide
+         */
+        @Readable
+        public static final String LINK_CLEANER_CLIPBOARD_ACTION = "link_cleaner_clipboard_action";
+
+        /**
          * These entries are considered common between the personal and the managed profile,
          * since the managed profile doesn't get to change them.
          */
@@ -16305,6 +16513,13 @@ public final class Settings {
             CLONE_TO_MANAGED_PROFILE.add(ACCESSIBILITY_STICKY_KEYS);
             CLONE_TO_MANAGED_PROFILE.add(NOTIFICATION_BUBBLES);
             CLONE_TO_MANAGED_PROFILE.add(NOTIFICATION_HISTORY_ENABLED);
+            CLONE_TO_MANAGED_PROFILE.add(LINK_CLEANER_ENABLED);
+            CLONE_TO_MANAGED_PROFILE.add(LINK_CLEANER_SHORTENERS);
+            CLONE_TO_MANAGED_PROFILE.add(LINK_CLEANER_TRACKERS);
+            CLONE_TO_MANAGED_PROFILE.add(LINK_CLEANER_REDIRECTION);
+            CLONE_TO_MANAGED_PROFILE.add(LINK_CLEANER_BUILTIN_RULES);
+            CLONE_TO_MANAGED_PROFILE.add(LINK_CLEANER_OPEN_IN_BROWSER);
+            CLONE_TO_MANAGED_PROFILE.add(LINK_CLEANER_CLIPBOARD_ACTION);
         }
 
         /** @hide */
@@ -20033,6 +20248,11 @@ public final class Settings {
 	public static final String LUNARIS_LUMINOUS_ANIMATIONS = "lunaris_luminous_animations";
 
         /**
+         * @hide
+         */
+        public static final String GAME_VULKAN_DRIVERS = "game_vulkan_drivers";
+
+        /**
          * Scaling factor for normal window animations. Setting to 0 will
          * disable window animations.
          *
@@ -22580,6 +22800,9 @@ public final class Settings {
         public static final String ZRAM_ENABLED =
                 "zram_enabled";
 
+        /** @hide */
+        public static final String SLEEP_MODE_SAVED_STATE = "sleep_mode_saved_state";
+
         /**
          * Whether the app freezer is enabled on this device.
          * The value of "enabled" enables the app freezer, "disabled" disables it and
@@ -22588,6 +22811,10 @@ public final class Settings {
          */
         @Readable
         public static final String CACHED_APPS_FREEZER_ENABLED = "cached_apps_freezer";
+
+        /** @hide */
+        @Readable
+        public static final String LAUNCH_FREEZER_ENABLED = "launch_freezer_enabled";
 
         /**
          * Configuration flags for smart replies in notifications.

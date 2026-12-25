@@ -227,6 +227,7 @@ internal fun ExpandedEventContent(
         is IslandEvent.AppSwitch -> AppHistoryExpanded(event, interactor)
         is IslandEvent.Torch -> TorchExpanded(event, interactor, hapticsViewModelFactory)
         is IslandEvent.BiometricUnlock -> BiometricUnlockExpanded(event)
+        is IslandEvent.DoNotDisturb -> {}
         is IslandEvent.KeyguardIndication -> {}
         is IslandEvent.AospChip -> {}
     }

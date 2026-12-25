@@ -52,6 +52,7 @@ import com.android.systemui.qs.panels.shared.model.AxQsGridSection
 import com.android.systemui.qs.panels.shared.model.AxQsSpan
 import com.android.systemui.qs.panels.ui.compose.AxQsGridCell
 import com.android.systemui.qs.panels.ui.compose.canFitAxQsGridItems
+import com.android.systemui.qs.panels.ui.compose.positionAxQsGridItems
 import kotlin.math.abs
 
 internal class AxQsEditListState<T>(initialItems: List<AxQsGridItem<T>>) {
@@ -125,11 +126,43 @@ internal class AxQsEditListState<T>(initialItems: List<AxQsGridItem<T>>) {
     }
 
     fun beginResize() {
+        capturePositions()
         resizeInProgress = true
     }
 
     fun endResize() {
         resizeInProgress = false
+    }
+
+    fun commitPositions(
+        anchorId: String,
+        section: AxQsGridSection,
+        ids: Set<String>,
+        columns: Int,
+        maxRows: Int?,
+    ) {
+        if (item(anchorId)?.position == null) return
+        val positions =
+            positionAxQsGridItems(_items.filter { it.id in ids }, columns, maxRows, anchorId)
+                .associate { it.id to it.position }
+        val cells = gridCells[section].orEmpty().associate { it.position to it.bounds }
+        _items.indices.forEach { index ->
+            val item = _items[index]
+            val position = positions[item.id] ?: return@forEach
+            if (item.position != position) _items[index] = item.copy(position = position)
+            val start = cells[position]
+            val end =
+                cells[
+                    AxQsGridPosition(
+                        position.column + item.span.columns.coerceAtMost(columns) - 1,
+                        position.row + item.span.rows - 1,
+                    )]
+            if (start != null && end != null) {
+                itemBounds[item.id] = section to Rect(start.topLeft, end.bottomRight)
+            } else {
+                itemBounds.remove(item.id)
+            }
+        }
     }
 
     fun remove(id: String): Boolean {

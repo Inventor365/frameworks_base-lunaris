@@ -113,7 +113,7 @@ internal object ClockGlassWallpaper {
         return cached?.material
     }
 
-    private fun decode(context: Context, width: Int, height: Int, display: Int,
+    fun decode(context: Context, width: Int, height: Int, display: Int,
         requestedWhich: Int): Bitmap? {
         val wm = context.getSystemService(WallpaperManager::class.java) ?: return null
         val which =

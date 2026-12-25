@@ -65,6 +65,18 @@ object LightRevealScrimViewBinder {
                     }
                 }
 
+                launch("$TAG#viewModel.liquidGlassWallpaper") {
+                    viewModel.liquidGlassWallpaper.collect {
+                        revealScrim.liquidGlassWallpaper = it
+                    }
+                }
+
+                launch("$TAG#viewModel.liquidGlassWallpaperZoom") {
+                    viewModel.liquidGlassWallpaperZoom.collect {
+                        revealScrim.liquidGlassWallpaperZoom = it
+                    }
+                }
+
                 launch("$TAG#viewModel.revealAmount") {
                     viewModel.revealAmount.collect { revealScrim.revealAmount = it }
                 }

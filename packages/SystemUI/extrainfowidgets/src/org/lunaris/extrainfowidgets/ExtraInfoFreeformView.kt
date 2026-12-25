@@ -50,7 +50,7 @@ class ExtraInfoFreeformView(context: Context) : ViewGroup(context) {
     private var slots = emptyList<Slot>()
     private var fractionAnimator: ValueAnimator? = null
     private var fractionTarget = 0f
-    private val morphing = HashSet<View>()
+    private var triggeredSwitchTarget = -1
     var selection: ExtraInfoFreeformLayout
         get() = currentLayout
         set(value) {
@@ -77,9 +77,65 @@ class ExtraInfoFreeformView(context: Context) : ViewGroup(context) {
     var smallFraction = 0f
         private set
 
-    fun setClockSmallFraction(value: Float) {
+    var dozeAmount = 0f
+        set(value) {
+            if (!value.isFinite()) return
+            val amount = value.coerceIn(0f, 1f)
+            if (field == amount) return
+            field = amount
+            if (amount > 0.001f) {
+                triggeredSwitchTarget = if (smallFraction >= 0.5f) 1 else -1
+            }
+            applyAodAlpha()
+        }
+
+    var showOnAod = true
+        set(value) {
+            if (field == value) return
+            field = value
+            applyAodAlpha()
+        }
+
+    private fun applyAodAlpha() {
+        val amount = if (showOnAod) 1f else 1f - dozeAmount
+        var changed = false
+        for (index in 0 until childCount) {
+            val child = getChildAt(index) as InfoWidgetView
+            if (child.aodAlpha == amount) continue
+            child.aodAlpha = amount
+            changed = true
+        }
+        if (changed) applyTransforms()
+    }
+
+    var jellySuppressed = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) resetJelly()
+        }
+
+    fun setClockSmallFraction(value: Float, animate: Boolean = true) {
         cancelFractionAnimation()
-        applySmallFraction(value)
+        val next = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
+        val previous = smallFraction
+        applySmallFraction(next)
+        if (!animate || dozeAmount > 0.001f || appearance.dozing || editable || jellySuppressed ||
+            smallLayout == null || abs(next - previous) >= 0.95f) {
+            triggeredSwitchTarget = if (next >= 0.5f) 1 else -1
+            return
+        }
+        if (next > previous &&
+            next >= InfoWidgetJellyAnimator.SWITCH_TRIGGER_PROGRESS &&
+            triggeredSwitchTarget != 1) {
+            triggeredSwitchTarget = 1
+            playSwitchJelly(toSmall = true)
+        } else if (next < previous &&
+            (1f - next) >= InfoWidgetJellyAnimator.SWITCH_TRIGGER_PROGRESS &&
+            triggeredSwitchTarget != -1) {
+            triggeredSwitchTarget = -1
+            playSwitchJelly(toSmall = false)
+        }
     }
 
     fun setClockSmall(small: Boolean, animate: Boolean) {
@@ -89,25 +145,90 @@ class ExtraInfoFreeformView(context: Context) : ViewGroup(context) {
         if (!animate || smallLayout == null || !isShown || !ValueAnimator.areAnimatorsEnabled() ||
             smallFraction == target) {
             applySmallFraction(target)
+            triggeredSwitchTarget = if (target >= 0.5f) 1 else -1
             return
         }
         fractionTarget = target
+        val toSmall = target >= 0.5f
+        var jellyTriggered = false
+        fun triggerSwitchJellyIfReady(force: Boolean) {
+            if (jellyTriggered) return
+            if (!force) {
+                val progress = if (toSmall) smallFraction else 1f - smallFraction
+                if (progress < InfoWidgetJellyAnimator.SWITCH_TRIGGER_PROGRESS) return
+            }
+            if (dozeAmount > 0.001f || appearance.dozing || editable || jellySuppressed) return
+            jellyTriggered = true
+            triggeredSwitchTarget = if (toSmall) 1 else -1
+            playSwitchJelly(toSmall)
+        }
         val animation = ValueAnimator.ofFloat(smallFraction, target)
         fractionAnimator = animation
         animation.duration = (DynamicClockSettings.TRANSITION_DURATION * abs(target - smallFraction))
             .toLong().coerceAtLeast(80L)
         animation.interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
         animation.addUpdateListener {
-            if (fractionAnimator === animation) applySmallFraction(it.animatedValue as Float)
+            if (fractionAnimator !== animation) return@addUpdateListener
+            applySmallFraction(it.animatedValue as Float)
+            triggerSwitchJellyIfReady(force = false)
         }
         animation.addListener(object : AnimatorListenerAdapter() {
+            private var cancelled = false
+
+            override fun onAnimationCancel(canceled: Animator) {
+                cancelled = true
+            }
+
             override fun onAnimationEnd(ended: Animator) {
                 if (fractionAnimator !== animation) return
                 fractionAnimator = null
                 applySmallFraction(target)
+                if (!cancelled) triggerSwitchJellyIfReady(force = true)
             }
         })
         animation.start()
+    }
+
+    fun playAodWakeJelly() {
+        if (!canPlayJelly()) return
+        for (index in 0 until childCount) {
+            val child = getChildAt(index) as InfoWidgetView
+            if (child.visibility == VISIBLE && child.alpha > 0f) {
+                child.playJelly(InfoWidgetJellyAnimator.Impulse.AOD_WAKE)
+            }
+        }
+    }
+
+    fun resetJelly() {
+        for (index in 0 until childCount) {
+            (getChildAt(index) as InfoWidgetView).resetJelly()
+        }
+    }
+
+    private fun canPlayJelly(): Boolean =
+        !editable &&
+            !jellySuppressed &&
+            !appearance.dozing &&
+            contentVisible &&
+            !suppressed &&
+            isAttachedToWindow &&
+            isShown &&
+            windowVisibility == VISIBLE &&
+            ValueAnimator.areAnimatorsEnabled()
+
+    private fun playSwitchJelly(toSmall: Boolean) {
+        if (!canPlayJelly()) return
+        val impulse =
+            if (toSmall) InfoWidgetJellyAnimator.Impulse.TO_SMALL
+            else InfoWidgetJellyAnimator.Impulse.TO_LARGE
+        for (index in 0 until childCount) {
+            val slot = slots.getOrNull(index) ?: continue
+            if (slot.large == slot.small) continue
+            val presentInTarget = if (toSmall) slot.small != null else slot.large != null
+            if (presentInTarget) {
+                (getChildAt(index) as InfoWidgetView).playJelly(impulse)
+            }
+        }
     }
 
     private fun cancelFractionAnimation() {
@@ -226,7 +347,7 @@ class ExtraInfoFreeformView(context: Context) : ViewGroup(context) {
     var editable = false
         set(value) {
             if (field == value) return
-            if (!value) finishDrag(cancel = true)
+            if (!value) finishDrag(cancel = true) else resetJelly()
             field = value
             updateActions()
             invalidate()
@@ -281,7 +402,10 @@ class ExtraInfoFreeformView(context: Context) : ViewGroup(context) {
 
     private fun updateVisibility() {
         val visible = contentVisible && !suppressed
-        if (!visible) finishDrag(cancel = true)
+        if (!visible) {
+            finishDrag(cancel = true)
+            resetJelly()
+        }
         visibility = if (visible) VISIBLE else GONE
     }
 
@@ -293,7 +417,6 @@ class ExtraInfoFreeformView(context: Context) : ViewGroup(context) {
 
     private fun rebuild() {
         removeAllViews()
-        morphing.clear()
         slots.forEach { slot ->
             val design = catalog.first { it.id == slot.id }
             addView(
@@ -307,18 +430,23 @@ class ExtraInfoFreeformView(context: Context) : ViewGroup(context) {
                 }
             )
         }
+        applyAodAlpha()
         requestLayout()
     }
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
-        if (!isVisible) finishDrag(cancel = true)
+        if (!isVisible) {
+            finishDrag(cancel = true)
+            resetJelly()
+        }
         onVisibilityChanged?.invoke()
     }
 
     override fun onDetachedFromWindow() {
         finishDrag(cancel = true)
         cancelFractionAnimation()
+        resetJelly()
         super.onDetachedFromWindow()
     }
 
@@ -374,9 +502,10 @@ class ExtraInfoFreeformView(context: Context) : ViewGroup(context) {
     private fun applyTransforms() {
         val cell = cellSize(width, height)
         val fraction = if (smallLayout == null) 0f else smallFraction
-        children().forEachIndexed { index, child ->
-            val slot = slots.getOrNull(index) ?: return@forEachIndexed
-            if (child.width <= 0 || child.height <= 0) return@forEachIndexed
+        for (index in 0 until childCount) {
+            val child = getChildAt(index) as InfoWidgetView
+            val slot = slots.getOrNull(index) ?: continue
+            if (child.width <= 0 || child.height <= 0) continue
             val large = slot.large
             val small = slot.small
             val from = large ?: small!!
@@ -401,21 +530,24 @@ class ExtraInfoFreeformView(context: Context) : ViewGroup(context) {
             val halfH = frameH * fade / 2f
             val scaleX = frameW / child.width * fade
             val scaleY = frameH / child.height * fade
-            if (scaleX != 1f || scaleY != 1f || child in morphing) {
-                child.animate().cancel()
-                child.pivotX = child.width / 2f
-                child.pivotY = child.height / 2f
-                child.scaleX = scaleX
-                child.scaleY = scaleY
-                if (scaleX != 1f || scaleY != 1f) morphing += child else morphing -= child
-            }
-            child.translationX = centerX - (child.left + child.width / 2f) +
-                burnInOffsetX.coerceIn(halfW - centerX, (width - centerX - halfW).coerceAtLeast(halfW - centerX))
-            child.translationY = centerY - (child.top + child.height / 2f) +
-                burnInOffsetY.coerceIn(halfH - centerY, (height - centerY - halfH).coerceAtLeast(halfH - centerY))
+            val tx =
+                centerX - (child.left + child.width / 2f) +
+                    burnInOffsetX.coerceIn(
+                        halfW - centerX,
+                        (width - centerX - halfW).coerceAtLeast(halfW - centerX),
+                    )
+            val ty =
+                centerY - (child.top + child.height / 2f) +
+                    burnInOffsetY.coerceIn(
+                        halfH - centerY,
+                        (height - centerY - halfH).coerceAtLeast(halfH - centerY),
+                    )
+            child.setBaseTransform(scaleX, scaleY, tx, ty)
             val shown = presence * presence * (3f - 2f * presence)
             child.alpha = child.opacityAlpha * shown
-            child.visibility = if (shown > 0f) VISIBLE else INVISIBLE
+            val visible = shown > 0f && child.aodAlpha > 0f
+            child.visibility = if (visible) VISIBLE else INVISIBLE
+            if (!visible) child.resetJelly()
         }
     }
 

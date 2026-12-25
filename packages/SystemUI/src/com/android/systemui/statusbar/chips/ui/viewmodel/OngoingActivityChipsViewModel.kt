@@ -153,21 +153,24 @@ constructor(
                 val island = states[displayId] ?: DynamicIslandState()
                 val callKey = (bundle.call as? OngoingActivityChipModel.Active)?.key
                     ?.removePrefix(CallChipViewModel.KEY_PREFIX)
+                val hideScreenRecord =
+                    island.isScreenRecordingShown || island.isScreenRecordingDismissed
+                val hiddenCallKeys = island.callNotificationKeys + island.dismissedNotificationKeys
                 bundle.copy(
-                    screenRecord = if (island.isScreenRecordingShown) {
+                    screenRecord = if (hideScreenRecord) {
                         OngoingActivityChipModel.Inactive(shouldAnimate = false)
                     } else bundle.screenRecord,
-                    shareToApp = if (island.isScreenRecordingShown) {
+                    shareToApp = if (hideScreenRecord) {
                         OngoingActivityChipModel.Inactive(shouldAnimate = false)
                     } else bundle.shareToApp,
-                    call = if (callKey != null && callKey in island.callNotificationKeys) {
+                    call = if (callKey != null && callKey in hiddenCallKeys) {
                         OngoingActivityChipModel.Inactive(
                             shouldAnimate = false,
                             transitionManager = bundle.call.transitionManager,
                         )
                     } else bundle.call,
                     notifs = bundle.notifs.filterNot {
-                        it.key in island.callNotificationKeys || it.key in island.notificationKeys
+                        it.key in hiddenCallKeys || it.key in island.notificationKeys
                     },
                 )
             }

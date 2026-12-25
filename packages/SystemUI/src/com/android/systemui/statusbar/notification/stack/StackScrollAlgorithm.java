@@ -61,10 +61,13 @@ public class StackScrollAlgorithm {
     private static final SourceType STACK_SCROLL_ALGO = SourceType.from("StackScrollAlgorithm");
     private final ViewGroup mHostView;
     private final LockscreenNotificationStack mLockscreenNotificationStack;
+    private final SeparateShadeNotificationStack mSeparateShadeNotificationStack;
     @Nullable
     private final HeadsUpAnimator mHeadsUpAnimator;
 
     private float mPaddingBetweenElements;
+    private float mSeparateShadePaddingBetweenElements;
+    private float mSeparateShadeTopPadding;
     private float mBundleGapHeight;
     private float mBundleExpandedGapHeight;
     private float mGapHeight;
@@ -93,6 +96,7 @@ public class StackScrollAlgorithm {
             @Nullable HeadsUpAnimator headsUpAnimator) {
         mHostView = hostView;
         mLockscreenNotificationStack = new LockscreenNotificationStack(context.getResources());
+        mSeparateShadeNotificationStack = new SeparateShadeNotificationStack(context.getResources());
         mHeadsUpAnimator = headsUpAnimator;
         initView(context);
     }
@@ -100,16 +104,26 @@ public class StackScrollAlgorithm {
     public void initView(Context context) {
         updateResources(context);
         mLockscreenNotificationStack.updateResources(context.getResources());
+        mLockscreenNotificationStack.setTopInset(SystemBarUtils.getStatusBarHeight(context));
+        mSeparateShadeNotificationStack.updateResources(context.getResources());
     }
 
     LockscreenNotificationStack getLockscreenNotificationStack() {
         return mLockscreenNotificationStack;
     }
 
+    SeparateShadeNotificationStack getSeparateShadeNotificationStack() {
+        return mSeparateShadeNotificationStack;
+    }
+
     private void updateResources(Context context) {
         Resources res = context.getResources();
         mPaddingBetweenElements = res.getDimensionPixelSize(
                 R.dimen.notification_divider_height);
+        mSeparateShadePaddingBetweenElements = Math.max(1, res.getDimensionPixelSize(
+                R.dimen.separate_shade_notification_spacing));
+        mSeparateShadeTopPadding = res.getDimensionPixelSize(
+                R.dimen.separate_shade_notification_top_padding);
         mCollapsedSize = res.getDimensionPixelSize(R.dimen.notification_min_height);
         mEnableNotificationClipping = res.getBoolean(R.bool.notification_enable_clipping);
         mClipNotificationScrollToTop = res.getBoolean(R.bool.config_clipNotificationScrollToTop);
@@ -160,8 +174,21 @@ public class StackScrollAlgorithm {
         updateShelfIconContainerState(ambientState);
         updateAlphaState(algorithmState, ambientState);
         mLockscreenNotificationStack.apply(algorithmState, ambientState);
+        if (mHostView instanceof NotificationStackScrollLayout stack) {
+            mSeparateShadeNotificationStack.apply(algorithmState, ambientState, stack);
+        }
         hideNotificationsBelowShelf(algorithmState, ambientState);
         getNotificationChildrenStates(algorithmState);
+    }
+
+    private boolean isSeparateShadeActive() {
+        return mHostView instanceof NotificationStackScrollLayout stack
+                && stack.isSeparateNotificationShadeActive();
+    }
+
+    private float getPaddingBetweenElements() {
+        return isSeparateShadeActive()
+                ? mSeparateShadePaddingBetweenElements : mPaddingBetweenElements;
     }
 
     private static boolean isEmptyShadeView(ExpandableView v) {
@@ -523,13 +550,15 @@ public class StackScrollAlgorithm {
                     emptyShadeVisible = true;
                 }
                 if (!SceneContainerFlag.isEnabled() && v instanceof FooterView footerView) {
-                    if (footerView.isSideLayout()
+                    if (footerView.isFloatingClearAllLayout()
                             && mHostView instanceof NotificationStackScrollLayout stack) {
                         FooterView.FooterViewState footerState =
                                 (FooterView.FooterViewState) footerView.getViewState();
                         footerState.height = footerView.getMeasuredHeight();
-                        footerState.setYTranslation(stack.getSideFooterY());
+                        footerState.setYTranslation(stack.getFloatingFooterY());
                         footerState.setAlpha(interpolateFooterAlpha(ambientState));
+                        footerState.setZTranslation(ambientState.getBaseZHeight()
+                                + stack.getFloatingClearAllZTranslation());
                         footerState.hidden = footerView.shouldBeHidden()
                                 || !ambientState.isShadeExpanded()
                                 || emptyShadeVisible;
@@ -592,12 +621,13 @@ public class StackScrollAlgorithm {
                 }
             }
 
-            if (ambientState.getShelf() != null) {
+            final float elementPadding = getPaddingBetweenElements();
+            if (ambientState.getShelf() != null && !isSeparateShadeActive()) {
                 // TODO(b/443808383): the shelfStart calculated here does not equal to the value
                 //  calculated in updateChildState() when a notification is pulsing
                 final float shelfStart = ambientState.getStackEndHeight()
                         - ambientState.getShelf().getIntrinsicHeight()
-                        - mPaddingBetweenElements;
+                        - elementPadding;
                 if (currentY >= shelfStart
                         && !(view instanceof FooterView)
                         && state.firstViewInShelf == null) {
@@ -606,7 +636,7 @@ public class StackScrollAlgorithm {
             }
             currentY = currentY
                     + getMaxAllowedChildHeight(view)
-                    + mPaddingBetweenElements;
+                    + elementPadding;
         }
     }
 
@@ -711,7 +741,10 @@ public class StackScrollAlgorithm {
         boolean shouldUsePadding =
                 !ambientState.isOnKeyguard()
                         || (ambientState.isBypassEnabled() && ambientState.isPulseExpanding());
-        return shouldUsePadding ? mNotificationScrimPadding : 0f;
+        if (!shouldUsePadding) {
+            return 0f;
+        }
+        return isSeparateShadeActive() ? mSeparateShadeTopPadding : mNotificationScrimPadding;
     }
 
     private boolean hasNonClearableNotifs(StackScrollAlgorithmState algorithmState) {
@@ -842,7 +875,7 @@ public class StackScrollAlgorithm {
                     viewState.inShelf = algorithmState.firstViewInShelf != null
                             && i >= algorithmState.visibleChildren.indexOf(
                             algorithmState.firstViewInShelf);
-                } else if (ambientState.getShelf() != null) {
+                } else if (ambientState.getShelf() != null && !isSeparateShadeActive()) {
                     // When pulsing (incoming notification on AOD), innerHeight is 0; clamp all
                     // to shelf start, thereby hiding all notifications (except the first one, which
                     // we later unhide in updatePulsingState)
@@ -861,7 +894,7 @@ public class StackScrollAlgorithm {
                             : ambientState.getInterpolatedStackHeight();
                     final float shelfStart = stackBottom
                             - ambientState.getShelf().getIntrinsicHeight()
-                            - mPaddingBetweenElements;
+                            - getPaddingBetweenElements();
                     updateViewWithShelf(view, viewState, shelfStart);
                 }
             }
@@ -873,10 +906,11 @@ public class StackScrollAlgorithm {
             }
         }
 
+        final float elementPadding = getPaddingBetweenElements();
         algorithmState.mCurrentYPosition +=
-                expansionFraction * (getMaxAllowedChildHeight(view) + mPaddingBetweenElements);
+                expansionFraction * (getMaxAllowedChildHeight(view) + elementPadding);
         algorithmState.mCurrentExpandedYPosition += view.getIntrinsicHeight()
-                + mPaddingBetweenElements;
+                + elementPadding;
 
         setLocation(view.getViewState(), algorithmState.mCurrentYPosition, i);
         viewState.setYTranslation(viewState.getYTranslation() + stackTop);

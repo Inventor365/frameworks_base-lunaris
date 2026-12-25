@@ -43,7 +43,7 @@ fun rememberElapsedDurationText(baseElapsedRealtimeMs: Long): String {
     return formatElapsedDuration(elapsedSeconds)
 }
 
-private fun formatElapsedDuration(totalSeconds: Long): String {
+internal fun formatElapsedDuration(totalSeconds: Long): String {
     val hours = totalSeconds / 3600L
     val minutes = (totalSeconds % 3600L) / 60L
     val seconds = totalSeconds % 60L

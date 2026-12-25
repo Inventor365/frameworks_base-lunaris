@@ -127,6 +127,7 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
     private var layoutFraction = 0f
     private var layoutTargetColor: Int? = null
     private var fastLayoutMorph = false
+    private var fastAodMorph = false
     var retainAnimationBounds = false
         set(value) {
             if (field == value) return
@@ -135,6 +136,10 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
         }
     private val renderProgress: Float
         get() = if (appearance.aodAnimation) aodProgress else if (appearance.dozing) 1f else 0f
+    private val inFastAodMotion: Boolean
+        get() = fastAodMorph && layoutTarget == null && renderProgress > 0f && renderProgress < 1f
+    val layoutHeight: Int
+        get() = if (inFastAodMotion && measuredWidth > 0) contentHeight(measuredWidth) else measuredHeight
     var animationsEnabled = true
         set(value) {
             if (field == value) return
@@ -162,6 +167,14 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
     var selectionColor: Int = Color.CYAN
     val transformPivotY: Float get() = width / 2f
     var onSelect: ((String) -> Unit)? = null
+        set(value) {
+            field = value
+            val next = canFastAod()
+            if (fastAodMorph != next) {
+                fastAodMorph = next
+                requestLayout()
+            }
+        }
     var onMove: ((String, Float, Float) -> Unit)? = null
     var onDragFinished: (() -> Unit)? = null
     var onQuickLookClick: ((QuickLookAction) -> Unit)? = null
@@ -245,6 +258,7 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
         val rebuild = childCount != value.elements.size ||
             design.elements.map { it.id to it.kind } != value.elements.map { it.id to it.kind }
         design = value
+        fastAodMorph = canFastAod()
         if (rebuild) {
             glass.clear()
             removeAllViews()
@@ -267,17 +281,61 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
     }
 
     private fun canFastMorph(target: ClockDesign): Boolean =
-        !appearance.gradient &&
-            design.elements.none { it.imageFill } &&
+        design.elements.none { it.imageFill } &&
             design.elements.zip(target.elements).all { (from, to) ->
                 from.letterSpacing == to.letterSpacing
             }
 
+    private fun canFastAod(): Boolean =
+        onSelect == null &&
+            appearance.aodAnimation &&
+            design.elements.isNotEmpty() &&
+            design.elements.none {
+                it.kind == ClockElementKind.IMAGE ||
+                    it.kind == ClockElementKind.QUICKLOOK ||
+                    it.imageFill
+            } &&
+            design.elements.all { it.letterSpacing == it.aodStyle.letterSpacing }
+
     private fun fastMorphBaseSize(element: ClockElement, index: Int): Float {
         val target = layoutTarget?.elements?.getOrNull(index)
-        return if (fastLayoutMorph && target != null && renderProgress == 0f) {
-            maxOf(element.size, target.size).toFloat()
-        } else elementFrame(element, index).size
+        return when {
+            fastLayoutMorph && target != null && renderProgress == 0f ->
+                maxOf(element.size, target.size).toFloat()
+            fastAodMorph && layoutTarget == null ->
+                maxOf(element.size, element.aodStyle.size).toFloat()
+            else -> elementFrame(element, index).size
+        }
+    }
+
+    private fun applyTextGradient(child: TextView, element: ClockElement, progress: Float, y: Int) {
+        val inheritGradient = element.color == null && appearance.gradient
+        child.paint.shader = if (progress < 1f && !element.glass && (element.gradient || inheritGradient)) {
+            val start = ClockElementAnimation.color(
+                if (element.gradient) element.gradientStart else appearance.gradientStart, Color.WHITE, progress)
+            val end = ClockElementAnimation.color(
+                if (element.gradient) element.gradientEnd else appearance.gradientEnd, Color.WHITE, progress)
+            val inheritedHeight = if (inFastAodMotion) layoutHeight else height
+            val center = if (element.gradient) child.height / 2f
+                else inheritedHeight * appearance.gradientAnchor / 100f - y
+            val radius = if (element.gradient) child.height / 2f
+                else inheritedHeight * appearance.gradientRadius / 200f
+            LinearGradient(0f, center - radius, 0f, center + radius.coerceAtLeast(1f), start, end, Shader.TileMode.CLAMP)
+        } else null
+    }
+
+    private fun applyTextShadow(child: TextView, element: ClockElement, progress: Float, w: Int) {
+        val alpha = (Color.alpha(element.shadowColor) * element.shadowOpacity / 100f * (1f - progress)).roundToInt()
+        if (element.shadow && alpha > 0) {
+            val nextColor = (element.shadowColor and 0xFFFFFF) or (alpha shl 24)
+            val nextRadius = (element.shadowSoftness * w / 360f).coerceAtLeast(0.01f)
+            val nextDy = w / 180f
+            if (child.shadowRadius != nextRadius || child.shadowDy != nextDy || child.shadowColor != nextColor) {
+                child.setShadowLayer(nextRadius, 0f, nextDy, nextColor)
+            }
+        } else if (child.shadowRadius != 0f) {
+            child.setShadowLayer(0f, 0f, 0f, 0)
+        }
     }
 
     private fun applyFastChildTransform(
@@ -286,6 +344,7 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
         index: Int,
         frame: ClockElementFrame,
         w: Int,
+        progress: Float = 0f,
     ) {
         val nextVisibility = if (frame.visibility > 0f &&
             (element.kind != ClockElementKind.WEATHER || appearance.weather)) View.VISIBLE else View.INVISIBLE
@@ -302,6 +361,13 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
         val targetY = frame.y * w - child.measuredHeight / 2f + frame.textOffsetY(scaledHeight)
         child.translationX = targetX - child.left
         child.translationY = targetY - child.top
+        if (!element.glass && (element.gradient || (element.color == null && appearance.gradient))) {
+            applyTextGradient(child, element, progress, targetY.roundToInt())
+            child.invalidate()
+        }
+        if (element.shadow || child.shadowRadius != 0f) {
+            applyTextShadow(child, element, progress, w)
+        }
     }
 
     private fun applyFastLayoutFrame() {
@@ -310,8 +376,23 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
         design.elements.forEachIndexed { index, element ->
             val child = getChildAt(index) as? TextView ?: return@forEachIndexed
             val frame = elementFrame(element, index)
-            applyFastChildTransform(child, element, index, frame, w)
+            applyFastChildTransform(child, element, index, frame, w, 0f)
         }
+    }
+
+    private fun applyFastAodFrame(progress: Float) {
+        val w = width
+        if (w <= 0) return
+        glass.enabled = progress < 1f
+        glass.aodProgress = progress
+        glass.blurAmount = minOf(1f - progress, glassBlurAmount)
+        updateWeatherIconSaturation()
+        design.elements.forEachIndexed { index, element ->
+            val child = getChildAt(index) as? TextView ?: return@forEachIndexed
+            val frame = elementFrame(element, index)
+            applyFastChildTransform(child, element, index, frame, w, progress)
+        }
+        updateTextEffects()
     }
 
     fun setLayoutTransition(target: ClockDesign?, fraction: Float, targetColor: Int? = null) {
@@ -353,6 +434,7 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
         val alignmentChanged = appearance.digitAlignment != value.digitAlignment
         if (alignmentChanged) glass.clear()
         appearance = value
+        fastAodMorph = canFastAod()
         if (fastLayoutMorph) {
             val target = layoutTarget
             fastLayoutMorph = target != null && target != design && canFastMorph(target)
@@ -367,11 +449,20 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
         if (!value.isFinite()) return
         val progress = value.coerceIn(0f, 1f)
         if (aodProgress == progress) return
-        val waking = renderProgress > 0f
+        val previousRender = renderProgress
         aodProgress = progress
-        applyElements(updateFonts = false)
-        updateQuickLook()
-        if (waking && renderProgress == 0f) {
+        val nextRender = renderProgress
+        val canUseFastAod = fastAodMorph && layoutTarget == null && width > 0 && !isLayoutRequested
+        if (canUseFastAod) {
+            applyFastAodFrame(nextRender)
+            if (previousRender == 0f || previousRender == 1f || nextRender == 0f || nextRender == 1f) {
+                requestLayout()
+            }
+        } else {
+            applyElements(updateFonts = false)
+            updateQuickLook()
+        }
+        if (previousRender > 0f && nextRender == 0f) {
             refreshTime()
             scheduleTick()
         }
@@ -555,11 +646,13 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
         index: Int,
         frame: ClockElementFrame,
         w: Int,
+        retainHidden: Boolean = retainAnimationBounds && frame.visibility > 0f,
     ): Float {
         if (element.kind == ClockElementKind.WEATHER && !appearance.weather) return 0f
         val aod = element.aodStyle
         val target = layoutTarget?.elements?.getOrNull(index)
-        val sizeScale = if (fastLayoutMorph && renderProgress == 0f && child is TextView && child.textSize > 0f) {
+        val fastSized = (fastLayoutMorph && renderProgress == 0f) || (fastAodMorph && layoutTarget == null)
+        val sizeScale = if (fastSized && child is TextView && child.textSize > 0f) {
             (frame.size * w / 360f) / child.textSize
         } else 1f
         val effectiveWidth = child.measuredWidth * sizeScale
@@ -574,8 +667,15 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
                 abs(cos(radians)) * effectiveHeight * frame.stretchY).toFloat() / 2f
         } else effectiveHeight / 2f
         val extent = (frame.y * w + offset + halfHeight + w * 0.04f).coerceAtLeast(0f)
-        val visibility = if (retainAnimationBounds && frame.visibility > 0f) 1f else frame.visibility
-        return extent * visibility
+        return if (retainHidden) extent else extent * frame.visibility
+    }
+
+    private fun aodMotionExtent(child: View, element: ClockElement, index: Int, w: Int): Float {
+        if (!element.visible && !element.aodStyle.visible) return 0f
+        return AOD_MOTION_SAMPLES.maxOf {
+            elementExtent(child, element, index,
+                ClockElementAnimation.frame(element, it, appearance.color), w, retainHidden = true)
+        }
     }
 
     fun contentHeight(widthPx: Int = measuredWidth.takeIf { it > 0 } ?: width): Int {
@@ -607,6 +707,7 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
                     MeasureSpec.makeMeasureSpec((frame.imageHeight * w / 360f).roundToInt(), MeasureSpec.EXACTLY))
             }
             bottom = maxOf(bottom, elementExtent(child, element, index, frame, w))
+            if (inFastAodMotion) bottom = maxOf(bottom, aodMotionExtent(child, element, index, w))
             if (fastLayoutMorph && renderProgress == 0f) {
                 val target = layoutTarget?.elements?.getOrNull(index)
                 if (target != null) {
@@ -708,43 +809,33 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
             val frame = elementFrame(element, index)
             val x: Int
             val y: Int
-            if (fastLayoutMorph && progress == 0f && child is TextView) {
+            if (((fastLayoutMorph && progress == 0f) || (fastAodMorph && layoutTarget == null)) && child is TextView) {
                 x = (frame.x * width - child.measuredWidth / 2f).roundToInt()
                 y = (frame.y * width - child.measuredHeight / 2f).roundToInt()
                 child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)
-                applyFastChildTransform(child, element, index, frame, width)
-            } else {
-                val targetX = frame.x * width - child.measuredWidth / 2f +
-                    (if (child is TextView) frame.textOffsetX(child.measuredHeight) else 0f)
-                val targetY = frame.y * width - child.measuredHeight / 2f +
-                    (if (child is TextView) frame.textOffsetY(child.measuredHeight) else 0f)
-                x = targetX.roundToInt()
-                y = targetY.roundToInt()
-                child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)
-                child.translationX = targetX - x
-                child.translationY = targetY - y
+                applyFastChildTransform(child, element, index, frame, width, progress)
+                if (element.glass) {
+                    glass.add(child, element.glassStyle, element.kind == ClockElementKind.DATE)
+                }
+                return@forEachIndexed
             }
+            val targetX = frame.x * width - child.measuredWidth / 2f +
+                (if (child is TextView) frame.textOffsetX(child.measuredHeight) else 0f)
+            val targetY = frame.y * width - child.measuredHeight / 2f +
+                (if (child is TextView) frame.textOffsetY(child.measuredHeight) else 0f)
+            x = targetX.roundToInt()
+            y = targetY.roundToInt()
+            child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)
+            child.translationX = targetX - x
+            child.translationY = targetY - y
             if (child !is TextView) {
                 child.setRenderEffect(if (element.shadow && progress < 1f) ClockEffects.shadow(
                     element.shadowColor, (element.shadowOpacity * (1f - progress)).roundToInt(),
                     element.shadowSoftness, width / 360f) else null)
                 return@forEachIndexed
             }
-            val inheritGradient = element.color == null && appearance.gradient
-            child.paint.shader = if (progress < 1f && !element.glass && (element.gradient || inheritGradient)) {
-                val start = ClockElementAnimation.color(
-                    if (element.gradient) element.gradientStart else appearance.gradientStart, Color.WHITE, progress)
-                val end = ClockElementAnimation.color(
-                    if (element.gradient) element.gradientEnd else appearance.gradientEnd, Color.WHITE, progress)
-                val center = if (element.gradient) child.height / 2f else height * appearance.gradientAnchor / 100f - y
-                val radius = if (element.gradient) child.height / 2f else height * appearance.gradientRadius / 200f
-                LinearGradient(0f, center - radius, 0f, center + radius.coerceAtLeast(1f), start, end, Shader.TileMode.CLAMP)
-            } else null
-            val alpha = (Color.alpha(element.shadowColor) * element.shadowOpacity / 100f * (1f - progress)).roundToInt()
-            if (element.shadow && alpha > 0) {
-                child.setShadowLayer((element.shadowSoftness * width / 360f).coerceAtLeast(0.01f),
-                    0f, width / 180f, (element.shadowColor and 0xFFFFFF) or (alpha shl 24))
-            } else if (child.shadowRadius != 0f) child.setShadowLayer(0f, 0f, 0f, 0)
+            applyTextGradient(child, element, progress, y)
+            applyTextShadow(child, element, progress, width)
             if (element.glass) {
                 glass.add(child, element.glassStyle, element.kind == ClockElementKind.DATE)
             }
@@ -860,5 +951,9 @@ class ClockDesignView @JvmOverloads constructor(context: Context, attrs: Attribu
             context.contentResolver.unregisterContentObserver(observer)
             registered = false
         }
+    }
+
+    private companion object {
+        val AOD_MOTION_SAMPLES = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)
     }
 }

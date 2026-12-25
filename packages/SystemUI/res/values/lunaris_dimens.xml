@@ -108,4 +108,14 @@
     <dimen name="notification_compact_landscape_min_width">280dp</dimen>
     <dimen name="notification_side_clear_all_size">56dp</dimen>
     <dimen name="notification_side_clear_all_gap">24dp</dimen>
+    <dimen name="separate_shade_notification_spacing">8dp</dimen>
+    <dimen name="separate_shade_notification_top_padding">8dp</dimen>
+    <dimen name="separate_shade_notification_stack_peek">14dp</dimen>
+    <dimen name="separate_shade_notification_stack_step">98dp</dimen>
+    <dimen name="separate_shade_notification_stack_standard_height">92dp</dimen>
+    <dimen name="separate_shade_notification_stack_elevation">2dp</dimen>
+    <dimen name="separate_shade_clear_all_size">52dp</dimen>
+    <dimen name="separate_shade_clear_all_bottom_margin">16dp</dimen>
+    <dimen name="separate_shade_stack_bottom_gap">10dp</dimen>
+    <dimen name="music_clock_spacing">6dp</dimen>
 </resources>

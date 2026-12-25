@@ -18,6 +18,7 @@ package com.android.keyguard;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.VectorDrawable;
@@ -40,6 +41,7 @@ public class NumPadButton extends AlphaOptimizedImageButton implements NumPadAni
 
     @Nullable
     private NumPadAnimator mAnimator;
+    private final NumPadJellyController mJellyController;
     private int mOrientation;
     private int mStyleAttr;
     private boolean mIsTransparentMode;
@@ -53,6 +55,16 @@ public class NumPadButton extends AlphaOptimizedImageButton implements NumPadAni
     public NumPadButton(Context context, AttributeSet attrs) {
         super(context, attrs);
         mStyleAttr = attrs.getStyleAttribute();
+        mJellyController = new NumPadJellyController(this, pressed -> {
+            if (mAnimator == null) {
+                return;
+            }
+            if (pressed) {
+                mAnimator.expand();
+            } else {
+                mAnimator.contract();
+            }
+        });
         setupAnimator();
     }
 
@@ -87,17 +99,70 @@ public class NumPadButton extends AlphaOptimizedImageButton implements NumPadAni
     }
 
     @Override
+    protected void onDraw(Canvas canvas) {
+        mJellyController.drawOverlay(canvas);
+        super.onDraw(canvas);
+    }
+
+    @Override
     public boolean onTouchEvent(MotionEvent event) {
-        switch(event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                if (mAnimator != null) mAnimator.expand();
-                break;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                if (mAnimator != null) mAnimator.contract();
-                break;
+        int action = event.getActionMasked();
+        if (isEnabled() || action != MotionEvent.ACTION_DOWN) {
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:
+                    if (mAnimator != null) mAnimator.expand();
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (mAnimator != null) mAnimator.contract();
+                    break;
+            }
+            mJellyController.onTouchEvent(event);
         }
         return super.onTouchEvent(event);
+    }
+
+    @Override
+    public boolean onHoverEvent(MotionEvent event) {
+        if (isEnabled()) {
+            mJellyController.onHoverEvent(event);
+        }
+        return super.onHoverEvent(event);
+    }
+
+    @Override
+    public void setEnabled(boolean enabled) {
+        super.setEnabled(enabled);
+        if (!enabled) {
+            mJellyController.reset();
+            if (mAnimator != null) {
+                mAnimator.reset();
+            }
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        mJellyController.reset();
+        if (mAnimator != null) {
+            mAnimator.reset();
+        }
+    }
+
+    @Override
+    public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        if (!isVisible) {
+            mJellyController.reset();
+            if (mAnimator != null) {
+                mAnimator.reset();
+            }
+        }
+    }
+
+    void resetJelly() {
+        mJellyController.reset();
     }
 
     /**
@@ -109,6 +174,21 @@ public class NumPadButton extends AlphaOptimizedImageButton implements NumPadAni
         int textColorResId = mIsTransparentMode ? Color.actionWithAutoConfirm : Color.action;
         int imageColor = getContext().getColor(textColorResId);
         ((VectorDrawable) getDrawable()).setTintList(ColorStateList.valueOf(imageColor));
+        syncJellyColors();
+    }
+
+    private void syncJellyColors() {
+        if (mAnimator != null) {
+            mJellyController.updateColors(
+                    mAnimator.getNormalBackgroundColor(),
+                    mAnimator.getPressedBackgroundColor(),
+                    mAnimator.getTextColorPrimary());
+        } else {
+            int textColorResId = mIsTransparentMode ? Color.actionWithAutoConfirm : Color.action;
+            int imageColor = getContext().getColor(textColorResId);
+            int pressedBgColor = getContext().getColor(Color.bgPressed);
+            mJellyController.updateColors(0, pressedBgColor, imageColor);
+        }
     }
 
     @Override
@@ -148,13 +228,20 @@ public class NumPadButton extends AlphaOptimizedImageButton implements NumPadAni
      * Set up the animator for the NumPadButton.
      */
     private void setupAnimator() {
+        if (mAnimator != null) {
+            mAnimator.reset();
+        }
         Drawable background = getBackground();
         if (background instanceof GradientDrawable) {
             mAnimator = new NumPadAnimator(getContext(), background.mutate(),
                     mStyleAttr, getDrawable());
+            if (getWidth() > 0 && getHeight() > 0) {
+                mAnimator.onLayout(getWidth(), getHeight());
+            }
         } else {
             mAnimator = null;
         }
+        syncJellyColors();
     }
 
     @Override

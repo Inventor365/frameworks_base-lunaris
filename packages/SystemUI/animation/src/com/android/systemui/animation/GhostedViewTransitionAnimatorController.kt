@@ -99,6 +99,8 @@ constructor(
         get() = transitionContainer.overlay
 
     private val transitionContainerLocation = IntArray(2)
+    internal var jellyScaleX = 1f
+    internal var jellyScaleY = 1f
 
     /** The ghost view that is drawn and animated instead of the ghosted view. */
     private var ghostView: GhostView? = null
@@ -390,8 +392,8 @@ constructor(
 
         transitionContainer.getLocationOnScreen(transitionContainerLocation)
         ghostViewMatrix.postScale(
-            scale,
-            scale,
+            scale * jellyScaleX,
+            scale * jellyScaleY,
             ghostedViewState.centerX - transitionContainerLocation[0],
             ghostedViewState.centerY - transitionContainerLocation[1],
         )
@@ -403,10 +405,29 @@ constructor(
 
         // We need to take into account the background insets for the background position.
         val insets = backgroundInsets
-        val topWithInsets = state.top - insets.top
-        val leftWithInsets = state.left - insets.left
-        val rightWithInsets = state.right + insets.right
-        val bottomWithInsets = state.bottom + insets.bottom
+        val topWithInsets: Int
+        val leftWithInsets: Int
+        val rightWithInsets: Int
+        val bottomWithInsets: Int
+        if (jellyScaleX != 1f || jellyScaleY != 1f) {
+            val baseLeft = state.left - insets.left
+            val baseRight = state.right + insets.right
+            val baseTop = state.top - insets.top
+            val baseBottom = state.bottom + insets.bottom
+            val centerX = (baseLeft + baseRight) * 0.5f
+            val centerY = (baseTop + baseBottom) * 0.5f
+            val halfWidth = (baseRight - baseLeft) * 0.5f * jellyScaleX
+            val halfHeight = (baseBottom - baseTop) * 0.5f * jellyScaleY
+            leftWithInsets = (centerX - halfWidth).roundToInt()
+            rightWithInsets = (centerX + halfWidth).roundToInt()
+            topWithInsets = (centerY - halfHeight).roundToInt()
+            bottomWithInsets = (centerY + halfHeight).roundToInt()
+        } else {
+            topWithInsets = state.top - insets.top
+            leftWithInsets = state.left - insets.left
+            rightWithInsets = state.right + insets.right
+            bottomWithInsets = state.bottom + insets.bottom
+        }
 
         backgroundView.top = topWithInsets - transitionContainerLocation[1]
         backgroundView.bottom = bottomWithInsets - transitionContainerLocation[1]
@@ -420,6 +441,8 @@ constructor(
     }
 
     override fun onTransitionAnimationEnd(isExpandingFullyAbove: Boolean) {
+        jellyScaleX = 1f
+        jellyScaleY = 1f
         backgroundDrawable?.clearBlur()
         if (ghostView == null) {
             // We didn't actually run the animation.

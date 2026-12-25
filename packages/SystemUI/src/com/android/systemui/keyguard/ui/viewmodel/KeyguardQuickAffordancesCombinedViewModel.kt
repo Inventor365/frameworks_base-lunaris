@@ -18,6 +18,9 @@
 package com.android.systemui.keyguard.ui.viewmodel
 
 import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 
 import androidx.annotation.VisibleForTesting
@@ -39,9 +42,11 @@ import com.android.systemui.shared.keyguard.shared.model.KeyguardQuickAffordance
 import com.android.systemui.utils.coroutines.flow.flatMapLatestConflated
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -163,6 +168,30 @@ constructor(
     private val previewAffordances =
         MutableStateFlow<Map<KeyguardQuickAffordancePosition, String>>(emptyMap())
 
+    private val affordanceGestureMode: Flow<Int> =
+        callbackFlow {
+                val resolver = context.contentResolver
+                val observer =
+                    object : ContentObserver(Handler(Looper.getMainLooper())) {
+                        override fun onChange(selfChange: Boolean) {
+                            trySend(readAffordanceGestureMode())
+                        }
+                    }
+                trySend(readAffordanceGestureMode())
+                resolver.registerContentObserver(
+                    Settings.Secure.getUriFor(Settings.Secure.KEYGUARD_AFFORDANCE_SINGLE_TAP),
+                    false,
+                    observer,
+                )
+                awaitClose { resolver.unregisterContentObserver(observer) }
+            }
+            .distinctUntilChanged()
+            .stateIn(
+                scope = applicationScope,
+                started = SharingStarted.WhileSubscribed(),
+                initialValue = readAffordanceGestureMode(),
+            )
+
     /** An observable for the view-model of the "start button" quick affordance. */
     val startButton: Flow<KeyguardQuickAffordanceViewModel> =
         if (SharedFlags.newCustomizationPickerUi()) {
@@ -263,8 +292,12 @@ constructor(
                         keyguardInteractor.animateDozingTransitions.distinctUntilChanged(),
                         areQuickAffordancesFullyOpaque,
                         selectedPreviewSlotId,
-                        quickAffordanceInteractor.useLongPress(),
-                    ) { model, animateReveal, isFullyOpaque, selectedPreviewSlotId, useLongPress ->
+                        combine(
+                            quickAffordanceInteractor.useLongPress(),
+                            affordanceGestureMode,
+                            ::Pair,
+                        ),
+                    ) { model, animateReveal, isFullyOpaque, selectedPreviewSlotId, (useLongPress, gestureMode) ->
                         val slotId = position.toSlotId()
                         val isSelected = selectedPreviewSlotId == slotId
                         model.toViewModel(
@@ -281,7 +314,8 @@ constructor(
                             forceInactive = previewMode.isInPreviewMode,
                             slotId = slotId,
                             useLongPress = useLongPress,
-                            singleTap = useSingleTap(),
+                            singleTap = gestureMode == GESTURE_MODE_SINGLE_TAP,
+                            useSwipe = gestureMode == GESTURE_MODE_SWIPE,
                         )
                     }
                     .distinctUntilChanged()
@@ -298,6 +332,7 @@ constructor(
         slotId: String,
         useLongPress: Boolean,
         singleTap: Boolean,
+        useSwipe: Boolean,
     ): KeyguardQuickAffordanceViewModel {
         return when (this) {
             is KeyguardQuickAffordanceModel.Visible ->
@@ -319,21 +354,28 @@ constructor(
                     useLongPress = useLongPress,
                     isDimmed = isDimmed,
                     slotId = slotId,
-                    singleTap = useSingleTap(),
+                    singleTap = singleTap,
+                    useSwipe = useSwipe,
                 )
             is KeyguardQuickAffordanceModel.Hidden ->
                 KeyguardQuickAffordanceViewModel(slotId = slotId)
         }
     }
 
-    fun useSingleTap(): Boolean {
-	if (Settings.Secure.getString(
-                context.contentResolver, Settings.Secure.KEYGUARD_AFFORDANCE_SINGLE_TAP) == "1") {
-            return true
-        } else {
-            return false
+    private fun readAffordanceGestureMode(): Int {
+        return when (
+            Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.KEYGUARD_AFFORDANCE_SINGLE_TAP,
+            )
+        ) {
+            "1" -> GESTURE_MODE_SINGLE_TAP
+            "2" -> GESTURE_MODE_SWIPE
+            else -> GESTURE_MODE_HOLD
         }
     }
+
+    fun useSingleTap(): Boolean = readAffordanceGestureMode() == GESTURE_MODE_SINGLE_TAP
 
     @VisibleForTesting
     fun nonTintedIcon(icon: Icon): Icon =
@@ -352,5 +394,8 @@ constructor(
         // never treat the affordance UI as "fully opaque" as that would risk making it forever not
         // clickable.
         @VisibleForTesting const val AFFORDANCE_FULLY_OPAQUE_ALPHA_THRESHOLD = 0.95f
+        const val GESTURE_MODE_HOLD = 0
+        const val GESTURE_MODE_SINGLE_TAP = 1
+        const val GESTURE_MODE_SWIPE = 2
     }
 }

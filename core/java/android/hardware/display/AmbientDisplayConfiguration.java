@@ -416,6 +416,11 @@ public class AmbientDisplayConfiguration {
             Settings.Secure.DOZE_ON_CHARGE, 0, user) == 1;
     }
 
+    /** @hide */
+    public void invalidateChargingStatus() {
+        mBatteryStatusCacheTime = 0;
+    }
+
     private boolean alwaysOnChargingEnabled(int user) {
         if (alwaysOnChargingEnabledSetting(user)) {
             long currentTime = System.currentTimeMillis();

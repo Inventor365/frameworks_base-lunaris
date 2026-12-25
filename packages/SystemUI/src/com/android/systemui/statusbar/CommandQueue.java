@@ -28,6 +28,7 @@ import android.app.StatusBarManager.Disable2Flags;
 import android.app.StatusBarManager.DisableFlags;
 import android.app.StatusBarManager.WindowType;
 import android.app.StatusBarManager.WindowVisibleState;
+import android.app.motioncues.MotionCuesSettings;
 import android.content.ComponentName;
 import android.content.Context;
 import android.graphics.drawable.Icon;
@@ -190,6 +191,8 @@ public class CommandQueue extends IStatusBar.Stub implements
     private static final int MSG_DISPLAY_REMOVE_SYSTEM_DECORATIONS = 85 << MSG_SHIFT;
     private static final int MSG_DISABLE_ALL  = 86 << MSG_SHIFT;
     private static final int MSG_RESTART_SYSTEMUI = 87 << MSG_SHIFT;
+    private static final int MSG_START_MOTION_CUES = 88 << MSG_SHIFT;
+    private static final int MSG_END_MOTION_CUES = 89 << MSG_SHIFT;
 
     public static final int FLAG_EXCLUDE_NONE = 0;
     public static final int FLAG_EXCLUDE_SEARCH_PANEL = 1 << 0;
@@ -597,6 +600,17 @@ public class CommandQueue extends IStatusBar.Stub implements
         default void moveFocusedTaskToDesktop(int displayId) {}
 
         default void restartSystemUI() {}
+
+        /**
+         * @see IStatusBar#startMotionCuesSession(ComponentName, int, MotionCuesSettings)
+         */
+        default void startMotionCuesSession(
+                ComponentName componentName, int userId, MotionCuesSettings motionCuesSettings) {}
+
+        /**
+         * @see IStatusBar#endMotionCuesSession()
+         */
+        default void endMotionCuesSession() {}
     }
 
     @VisibleForTesting
@@ -1561,6 +1575,22 @@ public class CommandQueue extends IStatusBar.Stub implements
         }
     }
 
+    @Override
+    public void startMotionCuesSession(
+            ComponentName componentName, int userId, MotionCuesSettings motionCuesSettings)
+            throws RemoteException {
+        SomeArgs args = SomeArgs.obtain();
+        args.arg1 = componentName;
+        args.arg2 = userId;
+        args.arg3 = motionCuesSettings;
+        mHandler.obtainMessage(MSG_START_MOTION_CUES, args).sendToTarget();
+    }
+
+    @Override
+    public void endMotionCuesSession() throws RemoteException {
+        mHandler.obtainMessage(MSG_END_MOTION_CUES).sendToTarget();
+    }
+
     private final class H extends Handler {
         private H(Looper l) {
             super(l);
@@ -2107,6 +2137,21 @@ public class CommandQueue extends IStatusBar.Stub implements
                 case MSG_RESTART_SYSTEMUI:
                     for (int i = 0; i < mCallbacks.size(); i++) {
                         mCallbacks.get(i).restartSystemUI();
+                    }
+                    break;
+                case MSG_START_MOTION_CUES:
+                    args = (SomeArgs) msg.obj;
+                    ComponentName motionCuesComponentName = (ComponentName) args.arg1;
+                    int userId = (int) args.arg2;
+                    MotionCuesSettings motionCuesSettings = (MotionCuesSettings) args.arg3;
+                    for (Callbacks callback : mCallbacks) {
+                        callback.startMotionCuesSession(
+                                motionCuesComponentName, userId, motionCuesSettings);
+                    }
+                    break;
+                case MSG_END_MOTION_CUES:
+                    for (Callbacks callback : mCallbacks) {
+                        callback.endMotionCuesSession();
                     }
                     break;
             }

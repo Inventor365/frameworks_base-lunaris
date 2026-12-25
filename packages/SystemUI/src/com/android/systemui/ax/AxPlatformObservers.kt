@@ -16,6 +16,7 @@
 
 package com.android.systemui.ax
 
+import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.ContentResolver
 import android.content.Context
@@ -456,19 +457,22 @@ class AxPlatformObservers @Inject constructor(
     }
 
     private fun broadcastBluetoothStateInternal(enabled: Boolean) {
-        val devices = getAllBluetoothDevices()
+        val isOn = bluetoothController.bluetoothState == BluetoothAdapter.STATE_ON
+        val devices = if (isOn) getAllBluetoothDevices() else emptyList()
         val deviceBundles = ArrayList<Bundle>()
+        var hasConnected = false
         devices.forEach { device ->
+            val connected = device.isConnected()
+            hasConnected = hasConnected || connected
             deviceBundles.add(Bundle().apply {
                 putString("name", device.getName())
                 putString("address", device.getAddress())
-                putBoolean("isConnected", device.isConnected())
+                putBoolean("isConnected", connected)
                 putInt("connectionState", device.getMaxConnectionState())
                 putInt("bondState", device.getBondState())
                 putInt("batteryLevel", device.getBatteryLevel())
             })
         }
-        val hasConnected = devices.any { it.isConnected() }
         stateManager.broadcastState(AxPlatformClient.FEATURE_BLUETOOTH, Bundle().apply {
             putBoolean("enabled", enabled)
             putBoolean("active", enabled)
