@@ -574,6 +574,14 @@ public class DozeTriggersTest extends SysuiTestCase {
     }
 
     @Test
+    public void test_onSensor_double_tap_ignoredWhileScreenTurnsOff() {
+        mTriggers.transitionTo(UNINITIALIZED, DozeMachine.State.INITIALIZED);
+        mTriggers.onSensor(DozeLog.REASON_SENSOR_DOUBLE_TAP, false, 100, 200, null);
+
+        verify(mMachine, never()).wakeUp(DozeLog.REASON_SENSOR_DOUBLE_TAP);
+    }
+
+    @Test
     public void testPickupGestureDroppedKeyguardOccluded() {
         // GIVEN device is in doze (screen blank, but running doze sensors)
         when(mMachine.getState()).thenReturn(DozeMachine.State.DOZE);
