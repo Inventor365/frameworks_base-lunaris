@@ -47,6 +47,8 @@ public final class PixelLauncherHookBootstrap {
     private static final String ENTRY_CLASS = "com.lunaris.ple.runtime.PixelLauncherHookEntry";
     private static final String QUICKSWITCH_PROP = "persist.sys.default_launcher";
     private static final int QUICKSWITCH_PIXEL_LAUNCHER = 1;
+    /** Settings > Launcher Enhancements. Off unless the user turned it on. */
+    private static final String ENABLED_PROP = "persist.sys.launcher_enhancements";
 
     private static volatile boolean sAttempted = false;
 
@@ -67,6 +69,9 @@ public final class PixelLauncherHookBootstrap {
             return;
         }
         if (Process.isIsolated() || sAttempted) {
+            return;
+        }
+        if (!SystemProperties.getBoolean(ENABLED_PROP, false)) {
             return;
         }
         // Smart detection: apply enhancements ONLY in the currently selected QuickSwitch launcher.
