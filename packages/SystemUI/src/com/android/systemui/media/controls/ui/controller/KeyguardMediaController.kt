@@ -29,6 +29,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.android.systemui.Dumpable
+import com.android.systemui.axdynamicbar.ui.AxDynamicBarColorOsController
 import com.android.systemui.classifier.Classifier
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
@@ -282,6 +283,10 @@ constructor(
 
     fun isWithinMediaViewBounds(x: Int, y: Int): Boolean {
         if (!visible) return false
+        // The card keeps its place in the layout while the Dynamic Bar pill hides it. Taps there
+        // belong to the lock screen, or double tap to sleep stops working in that area.
+        val pillController = AxDynamicBarColorOsController.getOrNull()
+        if (pillController != null && pillController.isHidingClockMedia.value) return false
         return composeView.boundsOnScreen.contains(x, y)
     }
 
