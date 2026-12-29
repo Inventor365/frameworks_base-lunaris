@@ -19,6 +19,7 @@ package com.android.systemui.statusbar.featurepods.popups.ui.compose
 import android.media.AudioManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreTime
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
@@ -168,21 +170,58 @@ private fun IosTimerPopup(
     val primary = iosPrimaryText()
     val neutral = iosNeutralContainer()
     val remaining = rememberTimerText(model)
-    val toggleAction =
-        model.actions.firstOrNull {
-            val l = it.label.lowercase()
-            l.contains("pause") || l.contains("resume") || l.contains("start") || l.contains("play")
-        } ?: model.actions.firstOrNull()
-    val cancelAction =
-        model.actions.firstOrNull {
-            it != toggleAction &&
-                (it.label.contains("cancel", ignoreCase = true) ||
-                    it.label.contains("delete", ignoreCase = true) ||
-                    it.label.contains("stop", ignoreCase = true) ||
-                    it.label.contains("dismiss", ignoreCase = true) ||
-                    it.label.contains("reset", ignoreCase = true))
-        } ?: model.actions.firstOrNull { it != toggleAction }
-    val btnSize = if (compact) 42.dp else 46.dp
+    val (toggleAction, stopAction, addMinuteAction) =
+        remember(model.actions) {
+            val toggle =
+                model.actions.firstOrNull {
+                    it.role == PopupActionRole.PauseTimer || it.role == PopupActionRole.ResumeTimer
+                } ?: model.actions.firstOrNull {
+                    it.role == PopupActionRole.Default &&
+                        it.label.lowercase().let { l ->
+                            l.contains("pause") ||
+                                l.contains("resume") ||
+                                l.contains("play") ||
+                                (l.contains("start") && !l.contains("restart"))
+                        }
+                }
+            val addMinute =
+                model.actions.firstOrNull { it.role == PopupActionRole.AddMinuteTimer }
+                    ?: model.actions.firstOrNull {
+                        it != toggle &&
+                            it.role == PopupActionRole.Default &&
+                            it.label.lowercase().let { l ->
+                                l.contains("+1") ||
+                                    l.contains("add 1") ||
+                                    l.contains("add min") ||
+                                    l.contains("1 min")
+                            }
+                    }
+            val stop =
+                model.actions.firstOrNull { it.role == PopupActionRole.StopTimer }
+                    ?: model.actions.firstOrNull {
+                        it != toggle &&
+                            it != addMinute &&
+                            it.role == PopupActionRole.Default &&
+                            it.label.lowercase().let { l ->
+                                l.contains("cancel") ||
+                                    l.contains("delete") ||
+                                    l.contains("stop") ||
+                                    l.contains("dismiss") ||
+                                    l.contains("reset")
+                            }
+                    }
+            Triple(toggle, stop, addMinute)
+        }
+    val buttonCount =
+        (if (toggleAction != null) 1 else 0) +
+            (if (stopAction != null) 1 else 0) +
+            (if (addMinuteAction != null) 1 else 0)
+    val btnSize =
+        when {
+            buttonCount >= 3 -> if (compact) 38.dp else 42.dp
+            compact -> 42.dp
+            else -> 46.dp
+        }
 
     Row(
         modifier =
@@ -202,10 +241,12 @@ private fun IosTimerPopup(
         ) {
             toggleAction?.let { action ->
                 val showPlay =
-                    model.timerPaused ||
-                        action.label.contains("resume", ignoreCase = true) ||
-                        action.label.contains("start", ignoreCase = true) ||
-                        action.label.contains("play", ignoreCase = true)
+                    action.role == PopupActionRole.ResumeTimer ||
+                        (action.role == PopupActionRole.Default &&
+                            (model.timerPaused ||
+                                action.label.contains("resume", ignoreCase = true) ||
+                                action.label.contains("start", ignoreCase = true) ||
+                                action.label.contains("play", ignoreCase = true)))
                 IosCircleButton(
                     icon = if (showPlay) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                     contentDescription = action.label,
@@ -216,12 +257,23 @@ private fun IosTimerPopup(
                     onClick = action.onClick,
                 )
             }
-            cancelAction?.let { action ->
+            stopAction?.let { action ->
                 IosCircleButton(
                     icon = Icons.Filled.Close,
                     contentDescription = action.label,
                     containerColor = neutral,
                     contentColor = primary,
+                    size = btnSize,
+                    iconSize = 21.dp,
+                    onClick = action.onClick,
+                )
+            }
+            addMinuteAction?.let { action ->
+                IosCircleButton(
+                    icon = Icons.Filled.MoreTime,
+                    contentDescription = action.label,
+                    containerColor = neutral,
+                    contentColor = IosColors.Orange,
                     size = btnSize,
                     iconSize = 21.dp,
                     onClick = action.onClick,
@@ -239,7 +291,7 @@ private fun IosTimerPopup(
                 color = IosColors.Orange.copy(alpha = 0.88f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(bottom = 4.dp),
+                modifier = Modifier.weight(1f, fill = false).padding(bottom = 4.dp),
             )
             Text(
                 text = remaining,
@@ -1155,13 +1207,38 @@ private fun IosOngoingPopup(
                         tint = if (model.icon is IconModel.Loaded) Color.Unspecified else IosColors.Blue,
                         modifier = Modifier.size(34.dp).clip(CircleShape),
                     )
+                    if (model.isUpload && !model.hasTransferIcon) {
+                        Box(
+                            modifier =
+                                Modifier.align(Alignment.BottomEnd)
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(IosColors.Blue)
+                                    .border(
+                                        1.5.dp,
+                                        LocalLunarisBarColors.current.surface,
+                                        CircleShape,
+                                    ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            IosTransferArrowGlyph(
+                                isUpload = true,
+                                color = Color.White,
+                                size = 9.dp,
+                            )
+                        }
+                    }
                 } else {
                     Box(
                         modifier =
                             Modifier.size(34.dp).clip(CircleShape).background(IosColors.BlueSoftBg),
                         contentAlignment = Alignment.Center,
                     ) {
-                        IosDownloadArrowGlyph(color = IosColors.Blue, size = 17.dp)
+                        IosTransferArrowGlyph(
+                            isUpload = model.isUpload,
+                            color = IosColors.Blue,
+                            size = 17.dp,
+                        )
                     }
                 }
             }
@@ -1206,13 +1283,19 @@ private fun IosOngoingPopup(
                                 .clip(RoundedCornerShape(3.dp))
                                 .background(IosColors.Blue)
                     )
-                } else if (model.progress != null) {
+                } else if (!model.indeterminate && model.progress != null) {
                     Text(
                         text = "${(model.progress * 100f).roundToInt()}%",
                         style =
                             MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.SemiBold,
                         color = IosColors.Blue,
+                    )
+                } else {
+                    IosTransferArrowGlyph(
+                        isUpload = model.isUpload,
+                        color = IosColors.Blue,
+                        size = 17.dp,
                     )
                 }
             }

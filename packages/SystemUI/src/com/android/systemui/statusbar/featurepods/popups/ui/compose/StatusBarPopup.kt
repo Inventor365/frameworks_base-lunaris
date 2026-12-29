@@ -72,8 +72,10 @@ import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipId
 import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipModel
 import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupContentModel
 import com.android.systemui.statusbar.featurepods.popups.ui.model.SystemEventKind
+import com.android.systemui.statusbar.featurepods.popups.ui.model.canSwipeDismissExpanded
 import com.android.systemui.statusbar.featurepods.popups.ui.model.isConnectPopup
 import com.android.systemui.statusbar.featurepods.popups.ui.model.isNotificationPopup
+import com.android.systemui.statusbar.featurepods.popups.ui.model.isWeatherAlertPopup
 import kotlinx.coroutines.launch
 
 /** Displays an island card that grows from, and returns to, the tapped capsule. */
@@ -127,13 +129,15 @@ private fun LunarisBarPopupWindow(
 ) {
     val density = LocalDensity.current
     val settings = LocalLunarisBarState.current.settings
+    val stacked = isLunarisBarStacked
     val notification = viewModel.popupContent.isNotificationPopup
+    val weatherAlert = viewModel.popupContent.isWeatherAlertPopup
+    val banner = notification || weatherAlert
     val unlock =
         (viewModel.popupContent as? PopupContentModel.SystemEvent)?.kind == SystemEventKind.Unlock
     val connect = viewModel.popupContent.isConnectPopup
-    val passive = notification || connect
-    val stackedMode =
-        settings.isStackedCompact && !passive && !unlock && stackedChips.isNotEmpty()
+    val passive = banner || connect
+    val stackedMode = stacked && !passive && !unlock && stackedChips.isNotEmpty()
     var notificationReplyExpanded by remember(viewModel.chipId, stackedMode) { mutableStateOf(false) }
     val currentPassive by rememberUpdatedState(passive)
     val currentChipId by rememberUpdatedState(viewModel.chipId)
@@ -145,7 +149,9 @@ private fun LunarisBarPopupWindow(
     val detached =
         rememberLunarisBarPopupDetached(
             detachOnOpen =
-                isMediaAvailable && viewModel.popupContent !is PopupContentModel.SystemEvent,
+                isMediaAvailable &&
+                    !passive &&
+                    viewModel.popupContent !is PopupContentModel.SystemEvent,
             isMediaShown = viewModel.chipId == PopupChipId.MediaControl,
         )
     LunarisBarPopupHost(
@@ -245,9 +251,17 @@ private fun LunarisBarPopupWindow(
             return@LunarisBarPopupHost
         }
         val currentDismissNotification by rememberUpdatedState(viewModel.dismissNotification)
-        val dismissNotification: () -> Unit = {
-            currentHidePopup()
-            currentDismissNotification?.invoke()
+        val currentDismissChip by rememberUpdatedState(viewModel.dismiss)
+        val swipeToDismiss = settings.isExpandedSwipeDismiss
+        val canSwipeDismiss = !banner && swipeToDismiss && viewModel.canSwipeDismissExpanded
+        val canSwipePage = !banner && !swipeToDismiss && canPage
+        val dismissBanner: () -> Unit = {
+            if (weatherAlert) {
+                currentDismissChip()
+            } else {
+                currentHidePopup()
+                currentDismissNotification?.invoke()
+            }
         }
         LunarisBarPopupMotion(
             isVisible = isVisible,
@@ -255,22 +269,24 @@ private fun LunarisBarPopupWindow(
             topInsetPx = topInsetPx,
             onDismissRequest = { currentHidePopup() },
             onHidden = onHidden,
-            allowOutsideInteraction = notification,
-            notificationChipId = viewModel.chipId.takeIf { notification },
+            allowOutsideInteraction = banner,
+            notificationChipId = viewModel.chipId.takeIf { banner },
+            dismissibleChipId = viewModel.chipId.takeIf { canSwipeDismiss },
             chipId = viewModel.chipId,
             popupContent = viewModel.popupContent,
             compactOrigin = chipIsCompanion,
-            onNotificationSwipeDismiss = dismissNotification,
+            onNotificationSwipeDismiss = dismissBanner,
+            onCardSwipeDismiss = { currentDismissChip() },
             onNotificationTouchChanged = viewModel.onNotificationPopupTouchChanged,
             fastEnter = unlock,
             useRedesignedMediaBackground =
-                !settings.isStackedCompact &&
+                !stacked &&
                     !LocalLunarisBarState.current.useMorphMotion &&
                     LocalLunarisBarState.current.alternativeMedia &&
                     (viewModel.popupContent as? PopupContentModel.Media)?.useRedesignedMedia ==
                         true,
             secondaryContent = {
-                if (!settings.isStackedCompact) {
+                if (!stacked) {
                     val media = viewModel.popupContent as? PopupContentModel.Media
                     if (
                         media != null &&
@@ -296,7 +312,7 @@ private fun LunarisBarPopupWindow(
                 Box(
                     modifier =
                         Modifier.then(
-                                if (!notification && canPage) {
+                                if (canSwipePage) {
                                     Modifier.pointerInput(viewModel.chipId) {
                                         detectHorizontalDragGestures(
                                             onDragEnd = {
@@ -355,11 +371,19 @@ private fun LunarisBarPopupWindow(
                                 }
                             )
                             .then(
-                                if (notification)
+                                if (banner)
                                     Modifier.semantics {
                                         stateDescription = dismissLabel
                                         dismiss {
-                                            dismissNotification()
+                                            dismissBanner()
+                                            true
+                                        }
+                                    }
+                                else if (canSwipeDismiss)
+                                    Modifier.semantics {
+                                        stateDescription = dismissLabel
+                                        dismiss {
+                                            currentDismissChip()
                                             true
                                         }
                                     }
@@ -436,7 +460,7 @@ private fun IslandPopupContent(
     viewModel: PopupChipModel.Shown,
     onReplyInputExpanded: (Boolean) -> Unit = {},
 ) {
-    if (LocalLunarisBarState.current.settings.isStackedCompact) {
+    if (isLunarisBarStacked) {
         LunarisBarCompactPopupContent(
             viewModel = viewModel,
             onDismiss = viewModel.hidePopup,

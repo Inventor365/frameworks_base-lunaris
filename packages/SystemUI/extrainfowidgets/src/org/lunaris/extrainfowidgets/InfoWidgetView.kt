@@ -361,7 +361,7 @@ class InfoWidgetView(context: Context, val widget: InfoWidget) : View(context) {
             (listOf(widget.name) +
                     layers.values.mapNotNull {
                         when {
-                            it.optString("type") == "BT_DEVICE_ICON" ->
+                            it.optString("type") in setOf("BT_DEVICE_ICON", "BT_DEVICE_IMAGE") ->
                                 data.text(context, "BT_DEVICE_NAME", "")
                             it.optString("type") == "GAUGE" &&
                                 it.optString("format") == "bluetooth" ->
@@ -384,7 +384,15 @@ class InfoWidgetView(context: Context, val widget: InfoWidget) : View(context) {
                         .filter {
                             !(it.optBoolean("hideIdle") && data.idle(it.optString("type"))) &&
                                 it.optString("type") !in
-                                setOf("TEXT", "CARD", "GAUGE", "TILE", "MEDIA_ART", "RINGER_SLIDER") &&
+                                setOf(
+                                    "TEXT",
+                                    "CARD",
+                                    "GAUGE",
+                                    "TILE",
+                                    "MEDIA_ART",
+                                    "BT_DEVICE_IMAGE",
+                                    "RINGER_SLIDER",
+                                ) &&
                                 (!it.optString("type").endsWith("_ICON") ||
                                     it.optString("type") == "WEATHER_ICON")
                         }
@@ -461,6 +469,7 @@ class InfoWidgetView(context: Context, val widget: InfoWidget) : View(context) {
                         "MEDIA_ART",
                         "WEATHER_ICON",
                         "BT_DEVICE_ICON",
+                        "BT_DEVICE_IMAGE",
                         "RINGER_SLIDER",
                     )
             ) {
@@ -688,13 +697,15 @@ class InfoWidgetView(context: Context, val widget: InfoWidget) : View(context) {
                             data.bluetooth?.takeIf { it.connected }?.battery?.div(100f) ?: 0f
                         "cpu" -> (data.cpu ?: 0) / 100f
                         "ram" -> (data.ram ?: 0) / 100f
+                        "temperature" -> (data.temperature ?: 0) / MAX_TEMPERATURE
                         else -> (data.battery ?: 0) / 100f
                     }
                 val start = layer.optDouble("start", 135.0).toFloat()
                 val sweep = layer.optDouble("sweep", 270.0).toFloat()
                 val targetProgress = value.coerceIn(0f, 1f)
                 val progress =
-                    if (format == "cpu" || format == "ram") animateGauge(id, targetProgress)
+                    if (format == "cpu" || format == "ram" || format == "temperature")
+                        animateGauge(id, targetProgress)
                     else targetProgress
                 paint.style = Paint.Style.STROKE
                 paint.strokeCap = Paint.Cap.ROUND
@@ -739,9 +750,29 @@ class InfoWidgetView(context: Context, val widget: InfoWidget) : View(context) {
                 icon.colorFilter = if (appearance.dozing) weatherDozeFilter else null
                 icon.draw(canvas)
             }
-            "BT_DEVICE_ICON" -> {
+            "BT_DEVICE_ICON",
+            "BT_DEVICE_IMAGE" -> {
+                val dim = if (data.bluetooth?.connected == true) 1f else 0.55f
+                val image = data.bluetooth?.image?.takeIf { type == "BT_DEVICE_IMAGE" }
+                if (image != null) {
+                    val scale = min(box.width() / image.width, box.height() / image.height)
+                    val halfWidth = image.width * scale / 2f
+                    val halfHeight = image.height * scale / 2f
+                    box.set(
+                        box.centerX() - halfWidth,
+                        box.centerY() - halfHeight,
+                        box.centerX() + halfWidth,
+                        box.centerY() + halfHeight,
+                    )
+                    paint.alpha = (Color.alpha(ink) * dim).roundToInt()
+                    paint.colorFilter = if (appearance.dozing) weatherDozeFilter else null
+                    canvas.drawBitmap(image, null, box, paint)
+                    paint.colorFilter = null
+                    return
+                }
                 val icon = earbudsIcon
-                val side = min(box.width(), box.height()) / 2f
+                val fill = if (type == "BT_DEVICE_IMAGE") 0.7f else 1f
+                val side = min(box.width(), box.height()) * fill / 2f
                 icon.setBounds(
                     (box.centerX() - side).roundToInt(),
                     (box.centerY() - side).roundToInt(),
@@ -749,7 +780,6 @@ class InfoWidgetView(context: Context, val widget: InfoWidget) : View(context) {
                     (box.centerY() + side).roundToInt(),
                 )
                 icon.setTint(ink or -0x1000000)
-                val dim = if (data.bluetooth?.connected == true) 1f else 0.55f
                 icon.alpha = (Color.alpha(ink) * dim).roundToInt()
                 icon.draw(canvas)
             }
@@ -1232,6 +1262,7 @@ class InfoWidgetView(context: Context, val widget: InfoWidget) : View(context) {
         const val SLIDE_MS = 420f
         const val RINGER_SLIDE_MS = 250f
         const val GAUGE_ANIM_MS = 300f
+        const val MAX_TEMPERATURE = 60f
         const val RINGER_SILENT = 0
         const val RINGER_NORMAL = 1
         const val RINGER_VIBRATE = 2

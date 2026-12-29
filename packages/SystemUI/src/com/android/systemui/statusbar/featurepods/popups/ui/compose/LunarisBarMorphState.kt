@@ -18,6 +18,7 @@ package com.android.systemui.statusbar.featurepods.popups.ui.compose
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
@@ -47,6 +48,7 @@ import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipId
 import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupContentModel
 import com.android.systemui.statusbar.featurepods.popups.ui.model.isConnectPopup
 import com.android.systemui.statusbar.featurepods.popups.ui.model.isNotificationPopup
+import com.android.systemui.statusbar.featurepods.popups.ui.model.isWeatherAlertPopup
 import kotlin.math.abs
 
 internal val LunarisBarState.useMorphMotion: Boolean
@@ -54,10 +56,13 @@ internal val LunarisBarState.useMorphMotion: Boolean
         settings.animationStyle == LunarisBarSettings.ANIMATION_STYLE_MORPH &&
             !settings.isReducedMotion
 
+@Composable
+@ReadOnlyComposable
 internal fun LunarisBarState.morphs(content: PopupContentModel?): Boolean =
     useMorphMotion &&
-        !settings.isStackedCompact &&
+        !isLunarisBarStacked &&
         content?.isNotificationPopup != true &&
+        content?.isWeatherAlertPopup != true &&
         content?.isConnectPopup != true
 
 internal enum class LunarisBarMorphSlot {

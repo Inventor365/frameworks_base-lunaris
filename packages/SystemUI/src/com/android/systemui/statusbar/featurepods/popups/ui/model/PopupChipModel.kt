@@ -122,6 +122,8 @@ sealed interface PopupContentModel {
         val timerOriginalDurationMs: Long? = null,
         val timerPaused: Boolean = false,
         val indeterminate: Boolean = false,
+        val isUpload: Boolean = false,
+        val hasTransferIcon: Boolean = false,
         val icon: Icon? = null,
         val appName: String? = null,
         val prominentText: String? = null,
@@ -172,6 +174,9 @@ sealed interface PopupContentModel {
 
 internal val PopupContentModel.isNotificationPopup: Boolean
     get() = this is PopupContentModel.SystemEvent && kind == SystemEventKind.Notification
+
+internal val PopupContentModel.isWeatherAlertPopup: Boolean
+    get() = this is PopupContentModel.Info && model is InfoModel.WeatherAlert
 
 internal val PopupContentModel.isConnectPopup: Boolean
     get() = this is PopupContentModel.SystemEvent && isConnectAnimation
@@ -229,6 +234,25 @@ internal val PopupChipModel.Shown.dismissalKey: Any?
 internal val PopupChipModel.Shown.isUrgent: Boolean
     get() = requiresFullIsland && !popupContent.isNotificationPopup
 
+internal val PopupChipModel.Shown.canSwipeDismissExpanded: Boolean
+    get() {
+        if (isUrgent || dismissalKey == null) return false
+        return when (val content = popupContent) {
+            is PopupContentModel.Flashlight,
+            is PopupContentModel.ScreenRecord,
+            PopupContentModel.None -> false
+            is PopupContentModel.SystemEvent ->
+                when (content.kind) {
+                    SystemEventKind.Recording,
+                    SystemEventKind.Call,
+                    SystemEventKind.Unlock,
+                    SystemEventKind.Notification -> false
+                    else -> true
+                }
+            else -> true
+        }
+    }
+
 internal const val LUNARIS_BAR_HOME_CARD_ID = "lunarisbar_home"
 
 internal fun PopupChipModel.Shown.withoutCalendarEntries(): PopupChipModel.Shown {
@@ -255,7 +279,9 @@ sealed class PopupChipModel {
         /** Determines the colors used for the chip. Defaults to system themed colors. */
         val colors: ColorsModel = ColorsModel.SystemTheme,
         val isPopupShown: Boolean = false,
+        val isPopupStacked: Boolean = false,
         val showPopup: () -> Unit = {},
+        val showStackedPopup: () -> Unit = {},
         val hidePopup: () -> Unit = {},
         val dismiss: () -> Unit = {},
         val hoverBehavior: HoverBehavior = HoverBehavior.None,

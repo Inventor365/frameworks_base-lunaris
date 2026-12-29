@@ -77,6 +77,8 @@ import android.os.WorkSource;
 import android.service.voice.IVoiceInteractionSession;
 import android.view.RemoteAnimationDefinition;
 import android.view.RemoteAnimationAdapter;
+import com.android.internal.app.AppListRule;
+import com.android.internal.app.AppListTemplate;
 import com.android.internal.app.HiddenNotificationInfo;
 import com.android.internal.app.IAppLockStateListener;
 import com.android.internal.app.IAppSessionListener;
@@ -1137,4 +1139,12 @@ interface IActivityManager {
     List<String> getAppHidePresetPackages(String presetName);
     void reloadAppHidePresets();
     Bundle getAppHideStatus();
+
+    @nullable AppListRule getSandboxAppListRule(String packageName, int userId);
+    List<AppListRule> getSandboxAppListRules();
+    void setSandboxAppListRule(in AppListRule rule);
+    void removeSandboxAppListRule(String packageName, int userId);
+    List<AppListTemplate> getSandboxAppListTemplates();
+    void setSandboxAppListTemplate(in AppListTemplate template);
+    void removeSandboxAppListTemplate(String name);
 }

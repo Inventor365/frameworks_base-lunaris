@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -96,8 +97,10 @@ import com.android.systemui.statusbar.featurepods.popups.ui.model.SystemEventKin
 import com.android.systemui.statusbar.featurepods.popups.ui.model.isAmbientPopup
 import com.android.systemui.statusbar.featurepods.popups.ui.model.isConnectPopup
 import com.android.systemui.statusbar.featurepods.popups.ui.model.isNotificationPopup
+import com.android.systemui.statusbar.featurepods.popups.ui.model.isWeatherAlertPopup
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -107,6 +110,7 @@ import kotlinx.coroutines.launch
  * Flashlight); the companion then stands in for the two swipe-hint dots.
  */
 private const val COMPANION_MIN_TASKS = 2
+private const val STACKED_PILL_REVEAL_MILLIS = 500L
 
 private val SwipeThreshold = 36.dp
 private val SwipeUpThreshold = 8.dp
@@ -133,11 +137,21 @@ fun StatusBarDynamicIslandContainer(
         val originalPopup = remember { LunarisBarOriginalPopupState() }
         val morph = remember { LunarisBarMorphState() }
         SideEffect { morph.statusBarVisible = isStatusBarVisible }
+        val popupAnchor = remember { mutableStateOf<PopupChipModel.Shown?>(null) }
+        val isPopupStacked =
+            (chips.firstOrNull { it.isPopupShown } ?: popupAnchor.value)?.isPopupStacked
+        var isStackRetained by remember { mutableStateOf(false) }
+        LaunchedEffect(isPopupStacked) {
+            if (isPopupStacked == null) delay(STACKED_PILL_REVEAL_MILLIS)
+            isStackRetained = isPopupStacked == true
+        }
         CompositionLocalProvider(
+            LocalLunarisBarStackRequested provides (isPopupStacked ?: isStackRetained),
             LocalLunarisBarOriginalPopupState provides originalPopup,
             LocalLunarisBarMorphState provides morph,
         ) {
             LunarisBarContainer(
+                popupAnchor,
                 chips,
                 onMediaControlPopupVisibilityChanged,
                 onIslandBoundsChanged,
@@ -155,6 +169,7 @@ fun StatusBarDynamicIslandContainer(
 
 @Composable
 private fun LunarisBarContainer(
+    popupAnchor: MutableState<PopupChipModel.Shown?>,
     chips: List<PopupChipModel.Shown>,
     onMediaControlPopupVisibilityChanged: (Boolean) -> Unit,
     onIslandBoundsChanged: (android.graphics.Rect) -> Unit,
@@ -219,7 +234,7 @@ private fun LunarisBarContainer(
             )
         }
     var selectedChipId by remember { mutableStateOf<PopupChipId?>(null) }
-    var popupAnchorChip by remember { mutableStateOf<PopupChipModel.Shown?>(null) }
+    var popupAnchorChip by popupAnchor
     var popupVisible by remember { mutableStateOf(false) }
     var stackAnchorId by remember { mutableStateOf<PopupChipId?>(null) }
     var retainedStackedChips by remember { mutableStateOf<List<PopupChipModel.Shown>>(emptyList()) }
@@ -430,11 +445,12 @@ private fun LunarisBarContainer(
     val attachedChipId =
         if (connectPopupActive) connectCoveredChipId else popupAnchorChip?.chipId
     val stackedModeActive =
-        settings.isStackedCompact &&
+        isLunarisBarStacked &&
             activePopupChip != null &&
             !connectPopupActive &&
             !isPopupAnchorRedacted &&
             !activePopupChip.popupContent.isNotificationPopup &&
+            !activePopupChip.popupContent.isWeatherAlertPopup &&
             (activePopupChip.popupContent as? PopupContentModel.SystemEvent)?.kind !=
                 SystemEventKind.Unlock
 
@@ -451,9 +467,12 @@ private fun LunarisBarContainer(
             } else {
                 stackAnchorId = null
             }
+            val bannerPopup =
+                shownChip.popupContent.isNotificationPopup ||
+                    shownChip.popupContent.isWeatherAlertPopup
             if (
                 popupAnchorChip == null ||
-                    (shownChip.popupContent.isNotificationPopup && popupOriginBounds == null)
+                    (bannerPopup && popupOriginBounds == null)
             ) {
                 popupOriginBounds =
                     if (
@@ -462,7 +481,7 @@ private fun LunarisBarContainer(
                             companionChipBounds?.isEmpty == false
                     ) {
                         companionChipBounds
-                    } else if (shownChip.popupContent.isNotificationPopup) {
+                    } else if (bannerPopup) {
                         visiblePillBounds
                     } else {
                         mainChipBounds
