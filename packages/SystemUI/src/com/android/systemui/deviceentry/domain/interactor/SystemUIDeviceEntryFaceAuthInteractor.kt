@@ -346,6 +346,10 @@ constructor(
     }
 
     override fun onNotificationPanelClicked() {
+        // When a double tap puts the device to sleep, the finger lifts after that has started. Face
+        // auth can't run at that point, so the request would be queued and then run once the device
+        // is asleep, with the screen off.
+        if (powerInteractor.detailedWakefulness.value.isAsleep()) return
         runFaceAuth(FaceAuthUiEvent.FACE_AUTH_TRIGGERED_NOTIFICATION_PANEL_CLICKED, true)
     }
 

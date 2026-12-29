@@ -722,6 +722,18 @@ class DeviceEntryFaceAuthInteractorTest : SysuiTestCase() {
         }
 
     @Test
+    fun faceAuthIsNotRequestedWhenNotificationPanelClickedWhileGoingToSleep() =
+        kosmos.runTest {
+            underTest.start()
+            powerInteractor.setAsleepForTest()
+
+            underTest.onNotificationPanelClicked()
+
+            runCurrent()
+            assertThat(faceAuthRepository.runningAuthRequest.value).isNull()
+        }
+
+    @Test
     fun faceAuthIsCancelledWhenUserInputOnPrimaryBouncer() =
         kosmos.runTest {
             underTest.start()
