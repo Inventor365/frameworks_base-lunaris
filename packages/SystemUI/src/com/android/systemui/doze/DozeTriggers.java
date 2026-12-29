@@ -93,9 +93,11 @@ public class DozeTriggers implements DozeMachine.Part {
      * The screen takes about half a second to turn off after a double tap. Taps that carry on
      * past that point reach the touch controller's own double tap detection and would turn the
      * screen straight back on, so double taps are ignored for this long after dozing starts.
+     * Measured in elapsed real time: uptime stops while the phone is suspended, which would keep
+     * ignoring double taps long after the screen went off.
      */
     @VisibleForTesting
-    static final int DOUBLE_TAP_AFTER_SLEEP_GUARD_MS = 800;
+    static final int DOUBLE_TAP_AFTER_SLEEP_GUARD_MS = 500;
 
     private final Context mContext;
     private final SessionTracker mSessionTracker;
@@ -339,7 +341,7 @@ public class DozeTriggers implements DozeMachine.Part {
         } else if (isLongPress) {
             requestPulse(pulseReason, sensorPerformedProxCheck /* alreadyPerformedProxCheck */,
                     null /* onPulseSuppressedListener */);
-        } else if (isDoubleTap && SystemClock.uptimeMillis() - mDozeStartTime
+        } else if (isDoubleTap && SystemClock.elapsedRealtime() - mDozeStartTime
                 < DOUBLE_TAP_AFTER_SLEEP_GUARD_MS) {
             mDozeLog.traceSensorEventDropped(pulseReason, "screen just turned off");
         } else if (isWakeOnReach || isQuickPickup) {
@@ -530,7 +532,7 @@ public class DozeTriggers implements DozeMachine.Part {
         }
         switch (newState) {
             case INITIALIZED:
-                mDozeStartTime = SystemClock.uptimeMillis();
+                mDozeStartTime = SystemClock.elapsedRealtime();
                 mAodInterruptRunnable = null;
                 sWakeDisplaySensorState = true;
                 registerCallbacks();
