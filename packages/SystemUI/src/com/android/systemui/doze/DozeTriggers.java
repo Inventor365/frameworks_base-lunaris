@@ -426,6 +426,10 @@ public class DozeTriggers implements DozeMachine.Part {
             requestPulse(reason, true, null);
             return;
         }
+        wakeUpFully(reason);
+    }
+
+    private void wakeUpFully(@DozeLog.Reason int reason) {
         // Log screen wake up reason (lift/pickup, tap, double-tap)
         Optional.ofNullable(DozingUpdateUiEvent.fromReason(reason))
                 .ifPresent(uiEventEnum -> mUiEventLogger.log(uiEventEnum, getKeyguardSessionId()));
@@ -679,14 +683,17 @@ public class DozeTriggers implements DozeMachine.Part {
             } else if (!canPulse(dozeState, performedProxCheck)) {
                 mDozeLog.tracePulseDropped("requestPulse - dozeState cannot pulse", dozeState);
             }
-            // Fallback to gentleWakeUp for double tap and tap gestures when pulse is suppressed
+            // Fallback to a full wake up for double tap and tap gestures when pulse is suppressed
             // This prevents the device from getting stuck in an intermediate state where
-            // the dream stops but the device doesn't fully wake up
+            // the dream stops but the device doesn't fully wake up.
+            // Not through gentleWakeUp(): a tap set to show the ambient display comes from there
+            // and would be sent straight back here, vibrating each time, until SystemUI is
+            // killed.
             boolean isWakeGesture = reason == DozeLog.REASON_SENSOR_DOUBLE_TAP
                     || reason == DozeLog.REASON_SENSOR_TAP;
             if (isWakeGesture) {
                 mDozeLog.traceFallbackToGentleWake(reason);
-                gentleWakeUp(reason);
+                wakeUpFully(reason);
             } else {
                 runIfNotNull(onPulseSuppressedListener);
             }
