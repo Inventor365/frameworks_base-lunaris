@@ -471,6 +471,8 @@ private fun LunarisBarChipContent(
             !popupAttached &&
             ((recording is ScreenRecordPopupModel.Recording && !recording.isPaused) ||
                 (event?.kind == SystemEventKind.Charging && event.pulse))
+    // A fade redraws on every vsync, and each of those frames is recorded as well.
+    val blinkIcon = recording != null
     val styledFeature = viewModel.popupContent.lunarisBarFeature(viewModel.chipId) != null
     val ownLeft = ownMedia || (styledFeature && settings.integer("left_palette", -1, -1, 20) >= 0)
     val ownRight = ownMedia || (styledFeature && settings.integer("right_palette", -1, -1, 20) >= 0)
@@ -545,7 +547,7 @@ private fun LunarisBarChipContent(
                                 lunarisBarUtilityGlyph(utility.type),
                                 null,
                                 Modifier.size(18.dp * heightScale * scale)
-                                    .lunarisBarStatusPulse(pulseIcon && !mainContentVisible)
+                                    .lunarisBarStatusPulse(pulseIcon && !mainContentVisible, blinkIcon)
                                     .clip(shape),
                                 tint = colors.miniContent,
                             )
@@ -560,7 +562,7 @@ private fun LunarisBarChipContent(
                             Icon(
                                 artwork,
                                 Modifier.size(18.dp * heightScale * scale)
-                                    .lunarisBarStatusPulse(pulseIcon && !mainContentVisible)
+                                    .lunarisBarStatusPulse(pulseIcon && !mainContentVisible, blinkIcon)
                                     .clip(shape),
                                 tint =
                                     if (statusIconTint != null) statusIconTint
@@ -800,7 +802,7 @@ private fun LunarisBarChipContent(
                                 modifier =
                                     modifier
                                         .size(iconSize)
-                                        .lunarisBarStatusPulse(pulseIcon && mainContentVisible)
+                                        .lunarisBarStatusPulse(pulseIcon && mainContentVisible, blinkIcon)
                                         .clip(shape),
                                 tint =
                                     if (statusIconTint != null) statusIconTint
@@ -848,7 +850,7 @@ private fun LunarisBarChipContent(
                                 modifier =
                                     modifier
                                         .size(iconSize)
-                                        .lunarisBarStatusPulse(pulseIcon && mainContentVisible)
+                                        .lunarisBarStatusPulse(pulseIcon && mainContentVisible, blinkIcon)
                                         .graphicsLayer {
                                             rotationZ = if (media != null) rotation else 0f
                                         }
@@ -946,7 +948,7 @@ private fun LunarisBarChipContent(
                                 modifier =
                                     modifier
                                         .size(iconSize)
-                                        .lunarisBarStatusPulse(pulseIcon && mainContentVisible)
+                                        .lunarisBarStatusPulse(pulseIcon && mainContentVisible, blinkIcon)
                                         .clip(rightShape)
                                         .then(
                                             if (ownRight) Modifier.background(rightPalette.first)
@@ -1116,8 +1118,12 @@ private fun LunarisBarChipContent(
 }
 
 @Composable
-private fun Modifier.lunarisBarStatusPulse(enabled: Boolean): Modifier {
+private fun Modifier.lunarisBarStatusPulse(enabled: Boolean, blink: Boolean): Modifier {
     if (!enabled) return this
+    if (blink) {
+        val blinkAlpha by rememberBlinkAlpha(dimAlpha = 0.45f, intervalMs = 800L)
+        return graphicsLayer { alpha = blinkAlpha }
+    }
     val transition = rememberInfiniteTransition(label = "lunarisbar_status_icon")
     val pulseAlpha by
         transition.animateFloat(

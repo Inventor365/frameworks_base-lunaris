@@ -64,7 +64,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +104,7 @@ import com.android.systemui.statusbar.featurepods.screenrecord.shared.model.Scre
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 internal object IosColors {
     val SurfaceElevated = Color(0xFF1C1C1E)
@@ -457,15 +460,28 @@ internal fun IosBatteryRingBadge(
     }
 }
 
+/** Two-step blink for long-lived indicators: redraws once per [intervalMs], not every vsync. */
+@Composable
+internal fun rememberBlinkAlpha(dimAlpha: Float, intervalMs: Long): State<Float> =
+    produceState(initialValue = 1f, dimAlpha, intervalMs) {
+        while (true) {
+            delay(intervalMs)
+            value = if (value == 1f) dimAlpha else 1f
+        }
+    }
+
 @Composable
 internal fun IosPulsingDot(
     color: Color = IosColors.Red,
     size: Dp = 8.dp,
     animated: Boolean = true,
+    blink: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val alpha =
-        if (animated && !LocalLunarisBarState.current.settings.isReducedMotion) {
+        if (animated && blink && !LocalLunarisBarState.current.settings.isReducedMotion) {
+            rememberBlinkAlpha(dimAlpha = 0.35f, intervalMs = 700L).value
+        } else if (animated && !LocalLunarisBarState.current.settings.isReducedMotion) {
             val transition = rememberInfiniteTransition(label = "ios_pulse_dot")
             val animatedAlpha by
                 transition.animateFloat(
@@ -806,6 +822,7 @@ internal fun IosMinimalChipGlyph(
                     color = IosColors.Red,
                     size = size * 0.60f,
                     animated = animated && !isPaused,
+                    blink = true,
                 )
             }
             return true
