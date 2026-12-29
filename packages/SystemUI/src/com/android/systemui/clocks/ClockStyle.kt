@@ -2177,21 +2177,31 @@ class ClockStyle @JvmOverloads constructor(
     private fun applyClockTransform() {
         val view = currentClockView ?: return
         val overrideTilt = parallaxEnabled && !isHomeScreenClock
-        ClockViewTransform.applyClockTransform(view, clockRotation,
-            if (overrideTilt) parallaxRotationX else clockTiltX.toFloat(),
-            if (overrideTilt) parallaxRotationY else clockTiltY.toFloat())
-        layoutAodSource?.let { source ->
+        val tiltX = if (overrideTilt) parallaxRotationX else clockTiltX.toFloat()
+        val tiltY = if (overrideTilt) parallaxRotationY else clockTiltY.toFloat()
+        val source = layoutAodSource
+        if (source == null) {
+            ClockViewTransform.applyClockTransform(view, clockRotation, tiltX, tiltY)
+        } else {
+            // This runs before each draw while dozing. Set each property once, to its final value,
+            // or the view invalidates itself and draws forever with the screen off.
             val progress = clockAodProgress()
             val sourceRotation = source.clockRotation.toFloat()
+            view.pivotX = view.width / 2f
+            view.pivotY = (view as? ClockDesignView)?.transformPivotY ?: (view.height / 2f)
             view.rotation = if (progress == 1f) sourceRotation else clockRotation +
                 ((sourceRotation - clockRotation + 540f) % 360f - 180f) * progress
-            view.rotationX = ClockElementAnimation.lerp(view.rotationX,
+            view.rotationX = ClockElementAnimation.lerp(tiltX.coerceIn(-75f, 75f),
                 if (source.parallaxEnabled) source.parallaxRotationX else source.clockTiltX.toFloat(), progress)
-            view.rotationY = ClockElementAnimation.lerp(view.rotationY,
+            view.rotationY = ClockElementAnimation.lerp(tiltY.coerceIn(-75f, 75f),
                 if (source.parallaxEnabled) source.parallaxRotationY else source.clockTiltY.toFloat(), progress)
-            layoutAodGeometry?.takeIf { view.width > 0 }?.let { geometry ->
-                view.cameraDistance = ClockElementAnimation.lerp(view.cameraDistance,
-                    geometry.cameraDistance * view.width / geometry.layout.width, progress)
+            if (view.width > 0 && view.height > 0) {
+                val distance = ClockViewTransform.cameraDistance(view.width, view.height,
+                    view.resources.displayMetrics.density, view is ClockDesignView)
+                ClockViewTransform.setCameraDistance(view, layoutAodGeometry?.let { geometry ->
+                    ClockElementAnimation.lerp(distance,
+                        geometry.cameraDistance * view.width / geometry.layout.width, progress)
+                } ?: distance)
             }
         }
         disableClippingOnParents(view)

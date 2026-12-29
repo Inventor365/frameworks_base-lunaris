@@ -6,6 +6,7 @@ package org.lunaris.clockmaker
 
 import android.graphics.Matrix
 import android.view.View
+import kotlin.math.abs
 import kotlin.math.ceil
 
 object ClockViewTransform {
@@ -13,6 +14,7 @@ object ClockViewTransform {
     const val AOD_SCALE_DOWN = 0.85f
     const val AOD_ANIM_OUT_MS = 300L
     const val AOD_ANIM_IN_MS = 400L
+    private const val CAMERA_DISTANCE_TOLERANCE = 0.5f
 
     fun alpha(opacity: Int, dozing: Boolean = false): Float =
         opacity.coerceIn(0, if (dozing) AOD_OPACITY_CAP else 100) / 100f
@@ -45,12 +47,22 @@ object ClockViewTransform {
         view.pivotX = view.width / 2f
         view.pivotY = (view as? ClockDesignView)?.transformPivotY ?: (view.height / 2f)
         if (view.width > 0 && view.height > 0) {
-            view.cameraDistance = cameraDistance(view.width, view.height,
-                view.resources.displayMetrics.density, view is ClockDesignView)
+            setCameraDistance(view, cameraDistance(view.width, view.height,
+                view.resources.displayMetrics.density, view is ClockDesignView))
         }
         view.rotation = rotation.coerceIn(-180, 180).toFloat()
         view.rotationX = tiltX.coerceIn(-75f, 75f)
         view.rotationY = tiltY.coerceIn(-75f, 75f)
+    }
+
+    /**
+     * Unlike the other transform setters, [View.setCameraDistance] invalidates the view even if the
+     * value is the same. Doing that before each draw makes the view draw forever.
+     */
+    fun setCameraDistance(view: View, distance: Float) {
+        if (abs(view.cameraDistance - distance) > CAMERA_DISTANCE_TOLERANCE) {
+            view.cameraDistance = distance
+        }
     }
 
     fun toGlobal(view: View, matrix: Matrix, excludeAnimationOf: View? = null,
