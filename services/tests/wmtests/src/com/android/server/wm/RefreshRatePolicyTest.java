@@ -26,6 +26,7 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import android.app.WindowConfiguration;
 import android.hardware.display.DisplayManager;
 import android.os.Parcel;
 import android.platform.test.annotations.Presubmit;
@@ -372,6 +373,17 @@ public class RefreshRatePolicyTest extends WindowTestsBase {
         assertEquals(0, mPolicy.getPreferredModeId(window));
         assertFalse(mPolicy.updateFrameRateVote(window));
         assertEquals(FRAME_RATE_VOTE_NONE, window.mFrameRateVote);
+        assertEquals(0, mPolicy.getPreferredMinRefreshRate(window), FLOAT_TOLERANCE);
+        assertEquals(0, mPolicy.getPreferredMaxRefreshRate(window), FLOAT_TOLERANCE);
+    }
+
+    @Test
+    public void testPinnedWindowCannotLimitDisplay() {
+        final WindowState window = createWindow("window");
+        window.mAttrs.preferredMinDisplayRefreshRate = LOW_REFRESH_RATE;
+        window.mAttrs.preferredMaxDisplayRefreshRate = LOW_REFRESH_RATE;
+        parcelLayoutParams(window);
+        window.getTask().setWindowingMode(WindowConfiguration.WINDOWING_MODE_PINNED);
         assertEquals(0, mPolicy.getPreferredMinRefreshRate(window), FLOAT_TOLERANCE);
         assertEquals(0, mPolicy.getPreferredMaxRefreshRate(window), FLOAT_TOLERANCE);
     }

@@ -275,10 +275,27 @@ class RefreshRatePolicy {
         return w.mFrameRateVote.reset();
     }
 
+    /**
+     * The min and max apply to the whole display. A picture-in-picture window must not set them for
+     * the app behind it, as is already the case for preferredDisplayModeId, and an app must not set
+     * them for the expanded notification shade on top of it. A video call capped at 60 Hz did both.
+     */
+    private boolean cannotLimitDisplay(WindowState w) {
+        if (w.inPinnedWindowingMode()) {
+            return true;
+        }
+        final WindowState shade = w.getDisplayContent().getDisplayPolicy().getNotificationShade();
+        return shade != null && shade != w && shade.isFocused();
+    }
+
     float getPreferredMinRefreshRate(WindowState w) {
         // If app is animating, it's not able to control refresh rate because we want the animation
         // to run in default refresh rate.
         if (w.isAnimationRunningSelfOrParent() || w.isInsetsAnimationRunning()) {
+            return 0;
+        }
+
+        if (cannotLimitDisplay(w)) {
             return 0;
         }
 
@@ -302,6 +319,10 @@ class RefreshRatePolicy {
         // If app is animating, it's not able to control refresh rate because we want the animation
         // to run in default refresh rate.
         if (w.isAnimationRunningSelfOrParent() || w.isInsetsAnimationRunning()) {
+            return 0;
+        }
+
+        if (cannotLimitDisplay(w)) {
             return 0;
         }
 
