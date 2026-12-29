@@ -34,5 +34,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- Imports an audio file for a notification sound picked in Settings. Separate from the
+             picker above, which a device can turn off in favour of another one. -->
+        <activity android:name="AudioFilePickerActivity"
+                  android:theme="@android:style/Theme.Translucent.NoTitleBar"
+                  android:excludeFromRecents="true"
+                  android:permission="android.permission.WRITE_SECURE_SETTINGS"
+                  android:exported="true" />
     </application>
 </manifest>

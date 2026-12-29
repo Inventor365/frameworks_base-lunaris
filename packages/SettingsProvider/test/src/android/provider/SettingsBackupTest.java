@@ -720,6 +720,7 @@ public class SettingsBackupTest {
                  Settings.Secure.NFC_PAYMENT_FOREGROUND,
                  Settings.Secure.NIGHT_DISPLAY_ACTIVATED,
                  Settings.Secure.NIGHT_DISPLAY_LAST_ACTIVATED_TIME,
+                 Settings.Secure.NOTIFICATION_APP_SOUNDS, // Media URIs of this device.
                  Settings.Secure.NUM_ROTATION_SUGGESTIONS_ACCEPTED,
                  Settings.Secure.ODI_CAPTIONS_ENABLED,
                  Settings.Secure.PARENTAL_CONTROL_LAST_UPDATE,

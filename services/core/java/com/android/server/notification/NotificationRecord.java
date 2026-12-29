@@ -79,6 +79,7 @@ import android.widget.RemoteViews;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.logging.MetricsLogger;
 import com.android.internal.logging.nano.MetricsProto.MetricsEvent;
+import com.android.internal.util.lunaris.AppNotificationSounds;
 import com.android.server.EventLogTags;
 import com.android.server.LocalServices;
 import com.android.server.uri.UriGrantsManagerInternal;
@@ -302,7 +303,29 @@ public final class NotificationRecord {
                 sound = n.sound;
             }
         }
-        return sound;
+        return applyAppSound(sound);
+    }
+
+    /**
+     * Swaps in the sound the user picked for the whole app. Silent notifications stay silent, a
+     * sound picked for this very channel wins, and calls and alarms keep their own.
+     */
+    private Uri applyAppSound(Uri sound) {
+        if (sound == null || Uri.EMPTY.equals(sound)
+                || (mChannel.getUserLockedFields() & NotificationChannel.USER_LOCKED_SOUND) != 0) {
+            return sound;
+        }
+        final AudioAttributes attributes = mChannel.getAudioAttributes();
+        if (attributes != null
+                && (attributes.getUsage() == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
+                || attributes.getUsage() == AudioAttributes.USAGE_ALARM)) {
+            return sound;
+        }
+        final int userId = getSbn().getNormalizedUserId();
+        final Uri appSound = AppNotificationSounds.get(
+                mContext.getContentResolver(), getSbn().getPackageName(), userId);
+        if (appSound == null) return sound;
+        return Uri.EMPTY.equals(appSound) ? null : appSound;
     }
 
     private Light calculateLights() {

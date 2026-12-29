@@ -16487,6 +16487,12 @@ public final class Settings {
         public static final String LINK_CLEANER_OPEN_IN_BROWSER = "link_cleaner_open_in_browser";
 
         /**
+         * Notification sounds picked per app, see AppNotificationSounds for the format.
+         * @hide
+         */
+        public static final String NOTIFICATION_APP_SOUNDS = "notification_app_sounds";
+
+        /**
          * Whether the clipboard overlay offers to clean the links of copied text.
          * @hide
          */

@@ -85,6 +85,7 @@ import androidx.test.runner.AndroidJUnit4;
 
 import com.android.internal.R;
 import com.android.internal.logging.nano.MetricsProto.MetricsEvent;
+import com.android.internal.util.lunaris.AppNotificationSounds;
 import com.android.server.LocalServices;
 import com.android.server.UiServiceTestCase;
 import com.android.server.uri.UriGrantsManagerInternal;
@@ -1776,5 +1777,57 @@ public class NotificationRecordTest extends UiServiceTestCase {
         Uri.Builder builder = audioUri.buildUpon();
         builder.appendQueryParameter(Utils.VIBRATION_URI_PARAM, vibrationUri.toString());
         return builder.build();
+    }
+
+    private void setAppSound(Uri sound) {
+        AppNotificationSounds.set(mContext.getContentResolver(), mPkg, mUser.getIdentifier(),
+                sound);
+        when(mMockContext.getContentResolver()).thenReturn(mContext.getContentResolver());
+    }
+
+    private NotificationRecord getSoundRecord() {
+        return new NotificationRecord(mMockContext, getNotification(mPkg, true /* noisy */,
+                true /* defaultSound */, false /* buzzy */, false /* defaultBuzz */,
+                false /* lights */, false /* defaultLights */, groupId), channel);
+    }
+
+    @Test
+    public void appSound_replacesTheChannelSound() {
+        setAppSound(CUSTOM_SOUND);
+        assertEquals(CUSTOM_SOUND, getSoundRecord().getSound());
+    }
+
+    @Test
+    public void appSound_silent() {
+        setAppSound(Uri.EMPTY);
+        assertNull(getSoundRecord().getSound());
+    }
+
+    @Test
+    public void appSound_removed_channelSoundIsBack() {
+        setAppSound(CUSTOM_SOUND);
+        setAppSound(null);
+        assertEquals(channel.getSound(), getSoundRecord().getSound());
+    }
+
+    @Test
+    public void appSound_silentChannelStaysSilent() {
+        setAppSound(CUSTOM_SOUND);
+        channel.setSound(null, null);
+        assertNull(getSoundRecord().getSound());
+    }
+
+    @Test
+    public void appSound_soundPickedForTheChannelWins() {
+        setAppSound(CUSTOM_SOUND);
+        channel.lockFields(NotificationChannel.USER_LOCKED_SOUND);
+        assertEquals(channel.getSound(), getSoundRecord().getSound());
+    }
+
+    @Test
+    public void appSound_callsKeepTheirRingtone() {
+        setAppSound(CUSTOM_SOUND);
+        channel.setSound(Settings.System.DEFAULT_RINGTONE_URI, CUSTOM_ATTRIBUTES);
+        assertEquals(Settings.System.DEFAULT_RINGTONE_URI, getSoundRecord().getSound());
     }
 }
