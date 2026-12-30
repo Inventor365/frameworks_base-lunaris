@@ -1552,7 +1552,8 @@ public final class NotificationPanelViewController implements
         }
         ValueAnimator animator = useSpring
                 ? ShadeExpansionSpring.createAnimator(mExpandedHeight, target, mShadeOverscroll,
-                        vel, mResources.getDisplayMetrics().density, (height, amount) -> {
+                        vel, mResources.getDisplayMetrics().density,
+                        mQsController.isQsRevealAnimation(), (height, amount) -> {
                             if (height == target && !mIsSpringBackAnimation) {
                                 AxAmbientStateEx.setHideShelfForPanelAnimation(false);
                             }
