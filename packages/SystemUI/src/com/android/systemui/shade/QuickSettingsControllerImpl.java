@@ -673,7 +673,9 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
             });
             mJavaAdapter.alwaysCollectFlow(mAxQsShadePolicy.get().getQsAnimationStyle(), style -> {
                 updateMiuiShadeExpansion();
-                updateQsFrameTranslation();
+                if (isQsFragmentCreated()) {
+                    updateQsFrameTranslation();
+                }
             });
         }
         mJavaAdapter.alwaysCollectFlow(
