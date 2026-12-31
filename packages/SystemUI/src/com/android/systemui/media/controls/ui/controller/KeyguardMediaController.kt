@@ -18,6 +18,7 @@ package com.android.systemui.media.controls.ui.controller
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.VisibleForTesting
@@ -36,6 +37,7 @@ import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dump.DumpManager
 import com.android.systemui.initOnBackPressedDispatcherOwner
 import com.android.systemui.lifecycle.repeatWhenAttached
+import com.android.systemui.media.MediaViewController
 import com.android.systemui.media.controls.domain.pipeline.MediaDataManager
 import com.android.systemui.media.controls.domain.pipeline.interactor.MediaCarouselInteractor
 import com.android.systemui.media.remedia.ui.compose.LockscreenMedia
@@ -43,6 +45,7 @@ import com.android.systemui.media.remedia.ui.compose.MediaUiBehavior
 import com.android.systemui.media.remedia.ui.viewmodel.MediaCarouselVisibility
 import com.android.systemui.media.remedia.ui.viewmodel.MediaFalsingSystem
 import com.android.systemui.media.remedia.ui.viewmodel.MediaViewModel
+import com.android.systemui.plugins.FalsingManager
 import com.android.systemui.plugins.statusbar.StatusBarStateController
 import com.android.systemui.qs.panels.ui.viewmodel.AxMediaViewModel
 import com.android.systemui.scene.shared.flag.SceneContainerFlag
@@ -173,6 +176,17 @@ constructor(
                         },
                     ),
                 onDismissed = { mediaDataManager.onSwipeToDismiss() },
+                onExpand = {
+                    val controller = MediaViewController.getOrNull()
+                    if (controller?.canExpandFullscreenPlayer() == true) {
+                        falsingSystem.runIfNotFalseTap(FalsingManager.LOW_PENALTY) {
+                            controller.expandFullscreenPlayer()
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                },
                 visible = visible,
                 onVisibilityChanged = { isVisible ->
                     isComposeMediaVisible = isVisible
@@ -280,6 +294,13 @@ constructor(
             }
         }
     }
+
+    fun mediaBounds(): Rect? =
+        if (visible && composeView.isAttachedToWindow && composeView.height > 0) {
+            composeView.boundsOnScreen
+        } else {
+            null
+        }
 
     fun isWithinMediaViewBounds(x: Int, y: Int): Boolean {
         if (!visible) return false

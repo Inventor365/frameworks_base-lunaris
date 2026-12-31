@@ -31,6 +31,7 @@ import com.android.keyguard.CarrierTextManager
 import com.android.systemui.animation.DialogCuj
 import com.android.systemui.animation.DialogTransitionAnimator
 import com.android.systemui.animation.Expandable
+import com.android.systemui.classifier.Classifier
 import com.android.systemui.classifier.domain.interactor.FalsingInteractor
 import com.android.systemui.classifier.domain.interactor.runIfNotFalseTap
 import com.android.systemui.common.ui.domain.interactor.ConfigurationInteractor
@@ -52,6 +53,7 @@ import com.android.systemui.qs.panels.shared.model.AxQsPanelMode
 import com.android.systemui.qs.panels.shared.model.AxQsSpan
 import com.android.systemui.qs.panels.shared.model.AxQsTileStacks
 import com.android.systemui.qs.panels.shared.model.AxQsTileStyle
+import com.android.systemui.qs.panels.shared.model.LunarisQsAnimationStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsRimOption
 import com.android.systemui.qs.panels.shared.model.LunarisQsBluetoothTileStyle
 import com.android.systemui.qs.panels.shared.model.LunarisQsPhotoFrame
@@ -115,6 +117,7 @@ constructor(
     @ShadeDisplayAware private val context: Context,
 ) : ExclusiveActivatable() {
     val bluetoothArtwork = bluetoothArtworkRepository.artwork
+    val bluetoothDeviceDetails = bluetoothArtworkRepository.deviceDetails
     val dataUsage = dataUsageInteractor.dataUsage
     val modes = modesDialogViewModel.tiles
     val darkTheme = userRepository.selectedUserInfo.flatMapLatest { user ->
@@ -137,6 +140,10 @@ constructor(
 
     fun onModeLongClick(mode: ModeTileViewModel) {
         falsingInteractor.runIfNotFalseTap { mode.onLongClick() }
+    }
+
+    fun registerTileSideSwipe() {
+        falsingInteractor.isFalseTouch(Classifier.QS_SWIPE_SIDE)
     }
 
     private val hydrator = Hydrator("AxQsViewModel")
@@ -609,11 +616,11 @@ constructor(
             initialValue = false,
             source = repository.panelSwipeEnabled,
         )
-    val miuiQsAnimation by
+    val qsAnimationStyle by
         hydrator.hydratedStateOf(
-            traceName = "miuiQsAnimation",
-            initialValue = repository.miuiQsAnimation.value,
-            source = repository.miuiQsAnimation,
+            traceName = "qsAnimationStyle",
+            initialValue = repository.qsAnimationStyle.value,
+            source = repository.qsAnimationStyle,
         )
     val twoRowHeader by
         hydrator.hydratedStateOf(
@@ -642,17 +649,6 @@ constructor(
 
     fun setSplitQsPageIndicatorOnLeft(onLeft: Boolean) =
         repository.setSplitQsPageIndicatorOnLeft(onLeft)
-
-    val miuiSplitQsAnimation by
-        hydrator.hydratedStateOf(
-            traceName = "miuiSplitQsAnimation",
-            initialValue = repository.miuiSplitQsAnimation.value,
-            source = repository.miuiSplitQsAnimation,
-        )
-
-    fun useMiuiQsAnimation(splitShade: Boolean): Boolean =
-        if (splitShade || panelMode == AxQsPanelMode.SEPARATE) miuiSplitQsAnimation
-        else miuiQsAnimation
 
     val showWeather by
         hydrator.hydratedStateOf(
@@ -1103,9 +1099,7 @@ constructor(
 
     fun setPanelSwipeEnabled(enabled: Boolean) = repository.setPanelSwipeEnabled(enabled)
 
-    fun setMiuiQsAnimation(enabled: Boolean) = repository.setMiuiQsAnimation(enabled)
-
-    fun setMiuiSplitQsAnimation(enabled: Boolean) = repository.setMiuiSplitQsAnimation(enabled)
+    fun setQsAnimationStyle(style: LunarisQsAnimationStyle) = repository.setQsAnimationStyle(style)
 
     fun setShowWeather(show: Boolean) = repository.setShowWeather(show)
 

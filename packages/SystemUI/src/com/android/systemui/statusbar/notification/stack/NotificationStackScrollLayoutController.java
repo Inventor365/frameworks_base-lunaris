@@ -1103,6 +1103,10 @@ public class NotificationStackScrollLayoutController implements Dumpable {
         return mFalsingManager.isFalseTap(FalsingManager.LOW_PENALTY);
     }
 
+    void recordLockscreenStackDrag() {
+        mFalsingManager.isFalseTouch(Classifier.SHADE_DRAG);
+    }
+
     public void setApplyHunTranslation(boolean apply) {
         mView.setApplyHunTranslation(apply);
     }
@@ -1702,8 +1706,9 @@ public class NotificationStackScrollLayoutController implements Dumpable {
         mAxNotificationStackVisibility.setQuickQsHidden(mView, hidden);
     }
 
-    public void setMiuiShadeExpansion(float expansion, boolean enabled, boolean fromLeft) {
-        mView.setMiuiShadeExpansion(expansion, enabled, fromLeft);
+    public void setMiuiShadeExpansion(float expansion, boolean enabled, boolean fromLeft,
+            boolean reveal) {
+        mView.setMiuiShadeExpansion(expansion, enabled, fromLeft, reveal);
     }
 
     public void setSeparateShadeCollapsing(boolean collapsing) {

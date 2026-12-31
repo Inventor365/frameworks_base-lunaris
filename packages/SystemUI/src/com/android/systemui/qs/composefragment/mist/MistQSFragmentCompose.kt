@@ -159,6 +159,7 @@ import com.android.systemui.qs.panels.shared.model.QSFragmentComposeClippingTabl
 import com.android.systemui.qs.panels.shared.model.AxMediaSurface
 import com.android.systemui.qs.panels.shared.model.AxQsLayout
 import com.android.systemui.qs.panels.shared.model.AxQsPanelMode
+import com.android.systemui.qs.panels.shared.model.LunarisQsAnimationStyle
 import com.android.systemui.qs.panels.ui.compose.AxQuickSettingsHeader
 import com.android.systemui.qs.panels.ui.compose.AxCompactHeaderDimensions
 import com.android.systemui.qs.panels.ui.compose.AxCompactQuickSettingsHeader
@@ -166,6 +167,7 @@ import com.android.systemui.qs.panels.ui.compose.AxQsCompactFooter
 import com.android.systemui.qs.panels.ui.compose.AxSeparatePanelHeader
 import com.android.systemui.qs.panels.ui.compose.EditMode
 import com.android.systemui.qs.panels.ui.compose.LocalQsTilePagerGestureStart
+import com.android.systemui.qs.panels.ui.compose.LocalQsTilePagerSideSwipe
 import com.android.systemui.qs.panels.ui.compose.QuickQuickSettings
 import com.android.systemui.qs.shared.ui.QuickSettings.Elements
 import com.android.systemui.qs.ui.composable.QuickSettingsShade
@@ -442,6 +444,7 @@ constructor(
                         !viewModel.isInSplitShade &&
                         viewModel.statusBarState == StatusBarState.SHADE && !viewModel.isEditing
                 },
+                isQsFullyExpanded = { viewModel.isQsFullyExpanded },
                 isBrightnessMirrorShowing = { viewModel.showingMirror },
                 miuiQsMotionController = miuiQsMotionController,
             )
@@ -479,7 +482,7 @@ constructor(
                                     IntOffset(
                                         x = 0,
                                         y =
-                                            if (useMiuiQsAnimation() && viewModel.overScrollAmount == 0) 0
+                                            if (useQsElementAnimation() && viewModel.overScrollAmount == 0) 0
                                             else viewModel.viewTranslationY.fastRoundToInt(),
                                     )
                                 }
@@ -527,11 +530,20 @@ constructor(
                         LocalLunarisFlashlightSliderViewModel provides flashlightSliderViewModel,
                         LocalQsTilePagerGestureStart provides
                             remember {
-                                { canSwipeToNotifications: Boolean ->
+                                { canSwipeToNotifications: Boolean, hasMultiplePages: Boolean ->
                                     containerView
                                         ?.tilePanelSwipeGesture
-                                        ?.onTilePagerDown(canSwipeToNotifications)
+                                        ?.onTilePagerDown(
+                                            canSwipeToNotifications,
+                                            hasMultiplePages,
+                                        )
                                     Unit
+                                }
+                            },
+                        LocalQsTilePagerSideSwipe provides
+                            remember {
+                                {
+                                    axQsViewModel.registerTileSideSwipe()
                                 }
                             },
                         LocalQsScrollGestureStart provides
@@ -560,14 +572,15 @@ constructor(
     @Composable
     private fun CollapsableQuickSettingsSTL() {
         val separateShade = isSeparateShade
-        val miuiAnimation = useMiuiQsAnimation()
+        val elementAnimation = useQsElementAnimation()
         val miuiHeaderMotion =
-            if (miuiAnimation) {
+            if (elementAnimation) {
                 rememberMiuiQsPanelMotion(
                     expansion = { viewModel.panelExpansionFraction },
                     visible = { viewModel.isQsVisibleAndAnyShadeExpanded },
                     swiping = { panelSwipeActive },
                     fromLeft = { qsGestureFromLeft },
+                    reveal = axQsViewModel.qsAnimationStyle == LunarisQsAnimationStyle.REVEAL,
                     resetSequence = { miuiAnimationResetSequence },
                 )
             } else null
@@ -592,7 +605,7 @@ constructor(
                 transitions =
                     transitions {
                         from(QuickQuickSettings, QuickSettings) {
-                            axFromQuickQuickSettingsToQuickSettings(miuiAnimation)
+                            axFromQuickQuickSettingsToQuickSettings(elementAnimation)
                         }
                         from(QuickQuickSettings, QuickSettings, key = AxQsPanelSwipeTransition) {
                             axQsPanelSwipe()
@@ -688,7 +701,7 @@ constructor(
             Modifier.fillMaxSize().miuiQsMotionBounds(miuiHeaderMotion)
                 .thenIf(sceneState.shouldComposeLiveAxQs()) {
                     when {
-                        miuiAnimation -> Modifier
+                        elementAnimation -> Modifier
                         separateShade ->
                             Modifier.axSharedQsEntrance { viewModel.panelExpansionFraction }
                         sharedLayout -> Modifier.axSharedQsEntrance { qqsSquishinessState.value }
@@ -1696,10 +1709,10 @@ constructor(
 
     private fun useCompactQsStyle() = axQsViewModel.useCompactStyle && !viewModel.isInSplitShade
 
-    private fun useMiuiQsAnimation() =
+    private fun useQsElementAnimation() =
         viewModel.statusBarState == StatusBarState.SHADE && !viewModel.isEditing &&
             !viewModel.isTransitioningToFullShade &&
-            axQsViewModel.useMiuiQsAnimation(viewModel.isInSplitShade)
+            axQsViewModel.qsAnimationStyle.animatesElements
 
     private fun registerDumpable() {
         val instanceId = instanceProvider.getNextId()
@@ -1904,6 +1917,7 @@ private class FrameLayoutTouchPassthrough(
     private val isInBottomReservedArea: (Float, Float) -> Boolean,
     private val isInBottomCollapseZone: (Float, Int) -> Boolean,
     private val allowPanelSwipe: () -> Boolean,
+    private val isQsFullyExpanded: () -> Boolean,
     private val isBrightnessMirrorShowing: () -> Boolean,
     private val miuiQsMotionController: MiuiQsMotionController,
 ) : FrameLayout(context) {
@@ -2087,20 +2101,40 @@ private class FrameLayoutTouchPassthrough(
             }
             return handled
         }
-        when (event.actionMasked) {
+        val action = event.actionMasked
+        val allowSwipe =
+            (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) &&
+                allowPanelSwipe()
+        when (action) {
             MotionEvent.ACTION_DOWN -> {
                 miuiQsMotionController.beginInteraction()
                 canScrollQs.reset()
                 startedInBottomCollapseZone = isInBottomCollapseZone(event.y, height)
                 tilePanelSwipeGesture.onDown(event.x, event.y)
             }
-            MotionEvent.ACTION_MOVE -> tilePanelSwipeGesture.onMove(event.x, event.y)
+            MotionEvent.ACTION_MOVE -> tilePanelSwipeGesture.onMove(event.x, event.y, allowSwipe)
             MotionEvent.ACTION_POINTER_DOWN -> tilePanelSwipeGesture.reset()
         }
         val handled = super.dispatchTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_MOVE && allowPanelSwipe()) {
+        if (action == MotionEvent.ACTION_DOWN && handled) {
+            if (
+                !startedInBottomCollapseZone &&
+                    tilePanelSwipeGesture.shouldDisallowInterceptOnDown(allowSwipe)
+            ) {
+                preventingIntercept = true
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+        } else if (action == MotionEvent.ACTION_MOVE) {
             tilePanelSwipeGesture.disallowParentIntercept?.let { disallowIntercept ->
-                parent?.requestDisallowInterceptTouchEvent(disallowIntercept)
+                if (disallowIntercept) {
+                    if (!preventingIntercept) {
+                        preventingIntercept = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                } else if (allowSwipe) {
+                    preventingIntercept = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                }
             }
         }
         if (
@@ -2187,6 +2221,9 @@ private class FrameLayoutTouchPassthrough(
                 val canPageUp = !startedInBottomCollapseZone && canScrollQs.forward()
                 val canPageDown = canScrollQs.backward()
                 val collapsing = yDiff < -touchSlop && !canPageUp
+                val expandingFromCollapsed =
+                    yDiff > touchSlop && !canPageDown && tilePanelSwipeGesture.disallowedOnDown &&
+                        !isQsFullyExpanded()
                 val vertical = Math.abs(xDiff) < Math.abs(yDiff)
                 if (
                     vertical && Math.abs(yDiff) > touchSlop &&
@@ -2195,13 +2232,18 @@ private class FrameLayoutTouchPassthrough(
                     preventingIntercept = true
                     parent?.requestDisallowInterceptTouchEvent(true)
                 } else if (
-                    allowPanelSwipe() && Math.abs(xDiff) > touchSlop &&
-                        Math.abs(xDiff) > Math.abs(yDiff) * 1.5f
+                    tilePanelSwipeGesture.disallowParentIntercept != true &&
+                        Math.abs(xDiff) > touchSlop &&
+                        Math.abs(xDiff) > Math.abs(yDiff) * 1.5f &&
+                        allowPanelSwipe()
                 ) {
                     preventingIntercept = false
                     parent?.requestDisallowInterceptTouchEvent(false)
                 }
-                if (collapsing && vertical) {
+                if (
+                    (collapsing || expandingFromCollapsed) &&
+                        vertical && !tilePanelSwipeGesture.isHorizontal
+                ) {
                     preventingIntercept = false
                     parent?.requestDisallowInterceptTouchEvent(false)
                     return true

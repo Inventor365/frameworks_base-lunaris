@@ -50,6 +50,7 @@ import com.android.systemui.statusbar.phone.domain.interactor.IsAreaDark
 import com.android.systemui.statusbar.phone.domain.interactor.ShadeDarkIconInteractor
 import com.android.systemui.statusbar.phone.ui.StatusBarIconController
 import com.android.systemui.statusbar.pipeline.battery.ui.viewmodel.BatteryViewModel
+import com.android.systemui.statusbar.pipeline.duo.ui.viewmodel.DuoStatusViewModel
 import com.android.systemui.statusbar.pipeline.mobile.domain.interactor.MobileIconsInteractor
 import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MobileIconsViewModel
 import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MobileIconsViewModelKairos
@@ -60,7 +61,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningFold
 
 /** Models UI state for the shade header. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -84,9 +87,23 @@ constructor(
     val mobileIconsViewModelKairos: dagger.Lazy<MobileIconsViewModelKairos>,
     private val dualShadeEducationInteractor: DualShadeEducationInteractor,
     private val desktopInteractor: DesktopInteractor,
+    duoStatusViewModel: DuoStatusViewModel,
 ) : ExclusiveActivatable() {
 
     private val hydrator = Hydrator("ShadeHeaderViewModel.hydrator")
+
+    val isDuoEnabled: Boolean by
+        hydrator.hydratedStateOf(
+            traceName = "isDuoEnabled",
+            initialValue = duoStatusViewModel.status.value != null,
+            source = duoStatusViewModel.isEnabled,
+        )
+
+    val duoReplacedSlots: Set<String> by
+        hydrator.hydratedStateOf(
+            traceName = "duoReplacedSlots",
+            source = duoStatusViewModel.replacedSlots,
+        )
 
     val isShadeAreaDark: IsAreaDark by
         hydrator.hydratedStateOf(
@@ -154,6 +171,21 @@ constructor(
     val animateSystemIconChipBounce: Boolean
         get() =
             dualShadeEducationInteractor.education == DualShadeEducationModel.ForQuickSettingsShade
+
+    val clockEpochMinute: Long by
+        hydrator.hydratedStateOf(
+            traceName = "clockEpochMinute",
+            initialValue = clockInteractor.currentTime.value.time / 60_000L,
+            source = clockInteractor.currentTime.map { it.time / 60_000L }.distinctUntilChanged(),
+        )
+
+    val clockLocaleRevision: Int by
+        hydrator.hydratedStateOf(
+            traceName = "clockLocaleRevision",
+            initialValue = 0,
+            source =
+                clockInteractor.onTimezoneOrLocaleChanged.runningFold(0) { acc, _ -> acc + 1 },
+        )
 
     val longerDateText: String by
         hydrator.hydratedStateOf(

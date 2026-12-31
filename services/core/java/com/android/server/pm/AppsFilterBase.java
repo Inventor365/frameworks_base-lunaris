@@ -459,6 +459,9 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
         if (!isHiddenPackage(targetPackageName)) {
             return false;
         }
+        if (snapshot.isCallerSameApp(targetPackageName, callingUid)) {
+            return false;
+        }
         return !canCallerAccessHiddenPackages(snapshot, callingUid);
     }
 
